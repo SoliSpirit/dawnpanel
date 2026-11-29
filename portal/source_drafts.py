@@ -1,0 +1,143 @@
+"""Create exactly one hidden SKU from a reviewed, still-current supplier offer."""
+import hashlib
+import json
+from datetime import timedelta
+
+from django.core import signing
+from django.core.exceptions import PermissionDenied
+from django.db import IntegrityError,transaction
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+
+from .models import Audit,Category,Product,ProductVisual,SourceChange,SourceProduct,SourceSyncSettings,SupplierCatalogSnapshot
+from .pricing import BusinessError,MAX_QUANTITY,MAX_TOTAL
+from .source_links import product_page
+from .supplier_compare import SOURCES,key_filter
+
+
+ADDITIONS=('added','discovered')
+SALT='portal.single-supplier-draft'
+
+
+def create_draft(row,category,*,observed_at=None):
+    """Shared by the CLI importer and report approvals. Caller owns the transaction."""
+    p=Product.objects.create(
+        category=category,name=row['name'][:500],price=row['price'],price_per=row['price_per'],
+        min_order=row['min_order'],max_order=row['max_order'],platform=row['platform'],description=row['description'],
+        need_link=True,target_type='channel_group' if row['source']=='denapanel' else 'custom',
+        target_prompt='اطلاعات لازم برای تحویل را مطابق توضیحات محصول وارد کنید؛ رمز و کد ورود ارسال نکنید.',
+        is_active=False,show_on_website=False,show_on_telegram=False)
+    link=SourceProduct.objects.create(source=row['source'],external_id=row['external_id'],product_id=p.pk,
+        source_url=row['url'] if len(row['url'])<=1000 else '',item_url=row['item_url'],last_price=row['price'],
+        available=row['available'],family_name=row.get('family_name','')[:500],family_summary=row.get('family_summary',''),
+        observed_at=observed_at,price_baseline={'feed_price_per':str(row['price_per']),'source_price_per':str(row['price_per'])})
+    if row.get('plan_name'):ProductVisual.objects.create(product_id=p.pk,image='',plan_name=row['plan_name'][:80])
+    return p,link
+
+
+def draft_spec(event,snapshot,config):
+    """Use current complete-feed evidence, not client prices or merchant names."""
+    now=timezone.now()
+    if (not config or not snapshot or config.last_error or not config.last_success
+            or not now-timedelta(hours=24)<=config.last_success<=now):
+        raise BusinessError('برای افزودن محصول، ابتدا فهرست این منبع را دوباره دریافت کنید.')
+    entry=snapshot.entries.get(event.external_id)
+    if not entry:raise BusinessError('این شناسه دیگر در فهرست منبع نیست.')
+    if len(entry)<8 or not isinstance(entry[7],dict):
+        raise BusinessError('جزئیات این محصول کامل نیست؛ فهرست منبع را دوباره دریافت کنید.')
+    name,price,units,available,url,minimum,maximum,meta=entry[:8]
+    if available is not True:raise BusinessError('این محصول اکنون در منبع ناموجود است.')
+    if (not name or type(price) is not int or not 0<price<=MAX_TOTAL or
+            not all(type(v) is int and 0<v<=MAX_QUANTITY for v in (units,minimum,maximum)) or maximum<minimum or
+            meta.get('platform') not in (('telegram',) if event.source=='denapanel' else ('ai','other'))
+            or not 0<len(meta.get('category',''))<=500):
+        raise BusinessError('قیمت، مبنا، محدودهٔ سفارش یا دستهٔ این محصول نیاز به بررسی دارد.')
+    page=product_page(event.source,url,event.external_id)
+    return {'source':event.source,'external_id':event.external_id,'name':name,'price':price,'price_per':units,
+            'available':available,'url':product_page(event.source,meta.get('parent_page'),event.external_id) or page,
+            'item_url':page,'min_order':minimum,'max_order':maximum,
+            **{k:meta.get(k,'') for k in ('category','platform','description','plan_name','family_name','family_summary')}}
+
+
+def can_import(request,site):
+    pa=site.get_model_admin(Product);sa=site.get_model_admin(SourceProduct)
+    return pa.has_add_permission(request) and pa.has_change_permission(request) and sa.has_change_permission(request)
+
+
+def signature(request,event,row):
+    digest=hashlib.sha256(json.dumps(row,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+    return [request.user.pk,event.batch_id,event.pk,event.source,event.external_id,digest]
+
+
+def category_for(request,site,name):
+    # Same deterministic category choice as the importer. Never create a
+    # duplicate to bypass an existing category outside this staff member's scope.
+    ca=site.get_model_admin(Category)
+    c=Category.objects.filter(name=name).order_by('pk').first()
+    if c:
+        if not ca.get_queryset(request).filter(pk=c.pk).exists():raise PermissionDenied
+    elif not ca.has_add_permission(request):
+        raise BusinessError('دستهٔ این محصول تازه است؛ مجوز افزودن دسته‌بندی لازم است.')
+    return c
+
+
+def prepare_drafts(events,request,site):
+    additions=[e for e in events if e.kind in ADDITIONS and e.source in SOURCES]
+    if not additions:return
+    keys={(e.source,e.external_id) for e in additions}
+    sources={s for s,_ in keys}
+    mapped={(l.source,l.external_id):l for l in SourceProduct.objects.filter(key_filter(keys))}
+    from .admin_supplier_compare import visible
+    products=visible(request,site,mapped.values()) if mapped else {}
+    can_add=can_import(request,site)
+    feeds=SupplierCatalogSnapshot.objects.in_bulk(sources) if can_add else {}
+    configs={c.source:c for c in SourceSyncSettings.objects.filter(source__in=sources)} if can_add else {}
+    categories={}
+    for e in additions:
+        key=e.source,e.external_id
+        if key in mapped:
+            e.linked_product=products.get(key)
+            e.draft_note='این شناسه قبلاً به فروشگاه اضافه شده است.'
+        elif not can_add:e.draft_note='افزودن این محصول به مجوز افزودن محصول و مدیریت قیمت منبع نیاز دارد.'
+        else:
+            try:
+                row=draft_spec(e,feeds.get(e.source),configs.get(e.source))
+                if row['category'] not in categories:categories[row['category']]=category_for(request,site,row['category'])
+            except BusinessError as exc:e.draft_note=str(exc)
+            except PermissionDenied:e.draft_note='این دسته در محدودهٔ دسترسی شما نیست.'
+            else:
+                e.draft_row=row;e.new_category=categories[row['category']] is None
+                e.draft_stamp=signing.dumps(signature(request,e,row),salt=SALT)
+
+
+@transaction.atomic
+def approve_draft(request,site,batch_pk,event_pk,stamp):
+    if not can_import(request,site):raise PermissionDenied
+    e=get_object_or_404(SourceChange,batch_id=batch_pk,batch__ready=True,pk=event_pk,item__isnull=True,
+                        kind__in=ADDITIONS,source__in=SOURCES)
+    # Full scans and simultaneous approvals serialize on this supplier. The
+    # mapping's unique constraint also protects against a concurrent CLI import.
+    cfg=SourceSyncSettings.objects.select_for_update().filter(source=e.source).first()
+    if SourceProduct.objects.filter(source=e.source,external_id=e.external_id).exists():return False
+    if cfg and cfg.running_until and cfg.running_until>timezone.now():
+        raise BusinessError('فهرست این منبع در حال به‌روزرسانی است؛ پس از پایان بررسی دوباره تلاش کنید.')
+    snap=SupplierCatalogSnapshot.objects.filter(source=e.source).first()
+    row=draft_spec(e,snap,cfg)
+    try:
+        if signing.loads(stamp,salt=SALT,max_age=3600)!=signature(request,e,row):raise signing.BadSignature
+    except signing.BadSignature:
+        raise BusinessError('مشخصات محصول یا مهلت فرم تغییر کرده است؛ ردیف را دوباره بررسی کنید.') from None
+    try:
+        with transaction.atomic():
+            category=category_for(request,site,row['category']) or Category.objects.create(name=row['category'])
+            p,link=create_draft(row,category,observed_at=cfg.last_success)
+            for obj in (p,link):
+                adm=site.get_model_admin(type(obj))
+                if not adm.has_change_permission(request,obj) or not adm.get_queryset(request).filter(pk=obj.pk).exists():
+                    raise PermissionDenied
+            Audit.objects.create(actor=request.user,action='source.draft.add',object_ref=str(p.pk),details={
+                'source':e.source,'external_id':e.external_id,'batch':batch_pk,'event':e.pk,'price':p.price,'units':p.price_per})
+    except IntegrityError:
+        if SourceProduct.objects.filter(source=e.source,external_id=e.external_id).exists():return False
+        raise
+    return True

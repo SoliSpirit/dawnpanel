@@ -372,6 +372,107 @@ class PriceSyncTests(TransactionTestCase):
         self.client.post(url,{'decision':'one','item':k.pk,'markup':'۲۰'})
         self.product.refresh_from_db();self.assertIsNone(self.product.fixed_sale);self.assertEqual(pricing_for(self.product).pack,5_880_000)
 
+    def _report_with_additions(self):
+        from .models import PriceReviewBatch
+        first=self.fetch()['review_batch']  # an earlier pending price, not a new product
+        for k in ('22','23'):
+            self.rows.append(dict(external_id=k,name='New plan '+k,price=75000,price_per=1000,min_order=5,
+                max_order=500,available=True,category='New category' if k=='23' else self.category.name,
+                platform='other',description='Supplier terms',plan_name='Annual',family_name='Plan',
+                url='/product/family/',item_url='/product/family/?attribute_plan='+k))
+        b=PriceReviewBatch.objects.get(pk=self.fetch()['review_batch'])
+        return f'/admin/prices/reviews/{b.pk}/',first
+
+    def test_report_addition_approves_one_inactive_draft_and_never_reprices_the_pending_backlog(self):
+        from .models import Audit
+        from django.test import Client
+        staff=self._tools_staff('change_sourceproduct','change_product','add_product','add_category')
+        url,first=self._report_with_additions();page=self.client.get(url)
+        self.assertContains(page,'value="add_draft"',count=2)
+        self.assertNotContains(page,'value="confirm_all"');self.assertNotContains(page,'value="approve"')
+        self.assertContains(self.client.get(url,{'show':'pending'}),'value="approve"',count=1)
+        e=next(e for e in page.context['unlinked'] if e.external_id=='23')
+        form={'event':e.pk,'stamp':e.draft_stamp,'decision':'add_draft','price':1,'show_on_website':'1'}
+        secure=Client(enforce_csrf_checks=True);secure.force_login(staff)
+        self.assertEqual(secure.post(url,form).status_code,403)
+        self.assertEqual(self.client.post(f'/admin/prices/reviews/{first}/',form).status_code,404)
+        self.assertEqual(self.client.post(url,form).status_code,302)
+        self.assertEqual(self.client.post(url,form).status_code,302)
+        l=SourceProduct.objects.exclude(pk=self.link.pk).get();p=Product.objects.get(pk=l.product_id)
+        self.assertEqual((l.source,l.external_id,l.last_price,l.feed_units),('premstore','23',75000,1000))
+        self.assertEqual((p.price,p.price_per,p.min_order,p.max_order,p.category.name,p.visual.plan_name),
+                         (75000,1000,5,500,'New category','Annual'))
+        self.assertEqual((p.is_active,p.show_on_website,p.show_on_telegram),(False,False,False))
+        self.assertEqual((l.source_url,l.item_url),('https://premstore.ir/product/family/','https://premstore.ir/product/family/?attribute_plan=23'))
+        self.assertEqual(Audit.objects.get(action='source.draft.add').actor,staff)
+        follow=self.client.get(url);self.assertContains(follow,'value="add_draft"',count=1)
+        self.assertContains(follow,f'/admin/portal/product/{p.pk}/change/')
+        self.link.refresh_from_db();self.product.refresh_from_db()
+        self.assertEqual((self.product.price,self.link.proposed_price,self.link.review_status),(1000,1100,'pending'))
+
+    def test_add_draft_needs_valid_actor_offer_and_permissions_at_submission(self):
+        from .models import SupplierCatalogSnapshot
+        staff=self._tools_staff('change_sourceproduct','change_product','add_product')  # cannot create new categories
+        url,_=self._report_with_additions()
+        page=self.client.get(url);self.assertContains(page,'value="add_draft"',count=1);self.assertContains(page,'مجوز افزودن دسته‌بندی')
+        e,other=page.context['unlinked']
+        form={'decision':'add_draft','event':e.pk,'stamp':e.draft_stamp}
+        self.client.post(url,{**form,'event':other.pk});self.assertEqual(Product.objects.count(),1)
+        s=SupplierCatalogSnapshot.objects.get(pk='premstore');s.entries['22'][1]+=1;s.save()
+        self.client.post(url,form);self.assertEqual(Product.objects.count(),1)
+        fresh=self.client.get(url,{'event':e.pk}).context['unlinked'][0];form['stamp']=fresh.draft_stamp
+        staff.user_permissions.remove(Permission.objects.get(codename='add_product',content_type__app_label='portal'))
+        self.assertEqual(self.client.post(url,form).status_code,404)
+        self.assertNotContains(self.client.get(url),'value="add_draft"')
+        staff.user_permissions.add(Permission.objects.get(codename='add_product',content_type__app_label='portal'))
+        self.config.last_success=timezone.now()-timedelta(days=2);self.config.save(update_fields=['last_success'])
+        self.client.post(url,form);self.assertNotContains(self.client.get(url),'value="add_draft"')
+        self.config.last_success=timezone.now();self.config.save(update_fields=['last_success'])
+        s.entries.pop('22');s.save()
+        self.client.post(url,form);self.assertEqual(Product.objects.count(),1)
+
+    def test_report_plain_approve_is_item_bound_preserves_mode_and_fails_closed_on_a_stale_item(self):
+        from .models import Audit,PriceReviewBatch,ProductSaleOverride
+        self._tools_staff('change_product','change_sourceproduct')
+        ProductSaleOverride.objects.create(product=self.product,amount=7333,units=1)
+        other=Product.objects.create(category=self.category,name='Plan B',price=500,product_profit_percent=25)
+        l=SourceProduct.objects.create(source='premstore',external_id='22',product_id=other.pk,last_price=500)
+        self.rows.append(dict(self.rows[0],external_id='22',price=600))
+        b=PriceReviewBatch.objects.get(pk=self.fetch()['review_batch']);i=b.items.get(link=self.link);j=b.items.get(link=l)
+        url=f'/admin/prices/reviews/{b.pk}/';form={'decision':'approve','item':i.pk,'sale_price':'123','markup':'60'}
+        self.assertContains(self.client.get(url),'value="approve"',count=2)
+        self.assertEqual(self.client.post(url,{'decision':'approve'}).status_code,404)
+        self.assertEqual(self.client.post(url,{**form,'item':[i.pk,j.pk]}).status_code,404)
+        self.client.post(url,form);self.client.post(url,form)
+        self.product.refresh_from_db();other.refresh_from_db();i.refresh_from_db();j.refresh_from_db()
+        self.assertEqual((self.product.price,self.product.fixed_sale,i.decision,i.final_sale),(1100,7333,'applied',7333))
+        self.assertEqual((other.price,j.decision),(500,''))
+        Product.objects.filter(pk=other.pk).update(price=550)
+        self.client.post(url,{'decision':'approve','item':j.pk});other.refresh_from_db();j.refresh_from_db()
+        self.assertEqual((other.price,other.product_profit_percent,other.fixed_sale,j.decision),(550,25,None,'stale'))
+        self.assertEqual(Audit.objects.filter(action='source.price.apply').count(),1)
+        fresh=PriceReviewBatch.objects.get(pk=self.fetch()['review_batch']);j=fresh.items.get(link=l)
+        self.client.post(f'/admin/prices/reviews/{fresh.pk}/',{'decision':'approve','item':j.pk})
+        other.refresh_from_db();j.refresh_from_db()
+        self.assertEqual((other.price,other.product_profit_percent,other.fixed_sale,j.final_sale),(600,25,None,750))
+
+    @skipUnless(connection.vendor=='mysql','Requires real row locking')
+    def test_two_draft_approvals_cannot_duplicate_one_offer_or_leave_an_orphan_product(self):
+        from django.test import Client
+        from .models import Audit
+        self._tools_staff('change_product','change_sourceproduct','add_product','add_category')
+        url,_=self._report_with_additions()
+        event=self.client.get(url).context['unlinked'][1]
+        cookies=self.client.cookies['sessionid'].value;gate=Barrier(2,timeout=10)
+        def click(_):
+            close_old_connections()
+            try:
+                c=Client();c.cookies['sessionid']=cookies;gate.wait()
+                return c.post(url,{'decision':'add_draft','event':event.pk,'stamp':event.draft_stamp}).status_code
+            finally:close_old_connections()
+        with ThreadPoolExecutor(max_workers=2) as pool:self.assertEqual(list(pool.map(click,range(2))),[302,302])
+        self.assertEqual((Product.objects.count(),SourceProduct.objects.count(),Audit.objects.filter(action='source.draft.add').count()),(2,2,1))
+
     def test_closed_review_links_to_editable_live_price_and_checks_current_revision(self):
         from .models import PriceReviewItem
         self._tools_staff('change_product','change_sourceproduct')

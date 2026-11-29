@@ -5,6 +5,13 @@ unmapped ones. The report opens on supplier price/unit changes, arrivals, remova
 and stock transitions. Its first scan uses known mappings for comparison and labels
 previously unknown entries as discoveries. A missing ID is not an out-of-stock
 quote. Targeted checks and failed fetches do not replace the full-feed snapshot.
+In **تغییرات منبع**, eligible new/discovered offers have their own **تأیید و افزودن
+پیش‌نویس** action. It creates just that supplier ID as a hidden, inactive draft,
+using the displayed current feed terms. If its category is new, creating it
+requires category-add permission; existing products are never overwritten.
+In **قیمت‌های منتظر تأیید**, **تأیید همین قیمت** applies only that observation
+and preserves the merchant's current markup or fixed sale. Bulk approval is
+available on the pending-price tab; it doesn't import supplier additions.
 Each changed ID gets one report entry with **all** changed public offer fields
 and the previous/new values. This includes names, prices, quoted units, stock
 transitions, order limits, plan/category, descriptions and validated source

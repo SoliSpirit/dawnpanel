@@ -212,22 +212,34 @@ def report(request,site,pk):
     pending=live_pending(batch).count()
     if request.method=='POST':
         if not write:raise PermissionDenied
+        if len(request.POST.getlist('decision'))!=1:raise PermissionDenied
         do=request.POST.get('decision')
         if do=='confirm_all':
             return render(request,'admin/portal/price_confirm.html',{**site.each_context(request),'title':'تأیید همهٔ پیشنهادهای گزارش','batch':batch,'pending':pending})
-        if do not in ('all','one','fixed'):raise PermissionDenied
+        if do=='add_draft':
+            from .source_drafts import approve_draft
+            values=request.POST.getlist('event')
+            if len(values)!=1 or not re.fullmatch(r'[1-9][0-9]{0,17}',values[0]):raise PermissionDenied
+            try:created=approve_draft(request,site,pk,int(values[0]),request.POST.get('stamp',''))
+            except BusinessError as exc:messages.error(request,str(exc))
+            else:
+                if created:messages.success(request,'همین محصول به‌صورت پیش‌نویس اضافه شد.')
+                else:messages.info(request,'این محصول قبلاً به فروشگاه اضافه شده است.')
+            return redirect(request.get_full_path()+f'#event-{values[0]}')
+        if do not in ('all','approve','one','fixed'):raise PermissionDenied
         item=None;markup=fixed=None
-        if do in ('one','fixed'):
-            value=request.POST.get('item','')
-            if not re.fullmatch(r'[1-9][0-9]{0,17}',value):raise PermissionDenied
-            item=get_object_or_404(batch.items,pk=int(value))
+        if do in ('approve','one','fixed'):
+            values=request.POST.getlist('item')
+            if len(values)!=1 or not re.fullmatch(r'[1-9][0-9]{0,17}',values[0]):raise PermissionDenied
+            item=get_object_or_404(batch.items,pk=int(values[0]),**({'status':'pending'} if do=='approve' else {}))
             try:
                 if do=='fixed':fixed=toman_input(request.POST.get('sale_price'))
-                else:markup=ProfitPercentField().clean(request.POST.get('markup'))
+                elif do=='one':markup=ProfitPercentField().clean(request.POST.get('markup'))
             except ValidationError as exc:
                 messages.error(request,exc.messages[0]);return redirect(request.get_full_path()+f'#item-{item.pk}')
         n,s=decide(pk,item_pk=item.pk if item else None,markup=markup,fixed_sale=fixed,actor=request.user,request=request,site=site)
-        if item and n and fixed is not None:messages.success(request,f'فروش هر {fa_number(item.units)} عدد «{item.label}» روی {fa_number(fixed)} تومان ثبت شد.')
+        if item and n and do=='approve':messages.success(request,f'قیمت پیشنهادی «{item.label}» تأیید شد.')
+        elif item and n and fixed is not None:messages.success(request,f'فروش هر {fa_number(item.units)} عدد «{item.label}» روی {fa_number(fixed)} تومان ثبت شد.')
         elif item and not n:messages.info(request,'قیمت تازه‌ای ثبت نشد. وضعیت ردیف و قیمت فعلی محصول را ببینید.')
         else:messages.info(request,f'{fa_number(n)} تأیید شد · {fa_number(s)} قدیمی یا متعارض بود.')
         return redirect(request.get_full_path()+(f'#item-{item.pk}' if item else ''))
@@ -256,8 +268,12 @@ def report(request,site,pk):
             if event.item_id:
                 i=display_row(event.item);i.event=event;items.append(i)
             else:
-                event.supplier_comparison=frozen.get(f'e:{event.pk}');unlinked.append(event)
+                event.supplier_comparison=frozen.get(f'e:{event.pk}');event.source_label=NAMES.get(event.source,event.source)
+                unlinked.append(event)
     else:items=[display_row(i) for i in page]
+    if unlinked:
+        from .source_drafts import prepare_drafts
+        prepare_drafts(unlinked,request,site)
     products=site.get_model_admin(Product).get_queryset(request).in_bulk([i.product_id for i in items])
     for i in items:
         p=products.get(i.product_id)
@@ -269,6 +285,7 @@ def report(request,site,pk):
     return render(request,'admin/portal/price_report.html',{**site.each_context(request),'title':'مقایسهٔ قیمت منابع','batch':batch,
         'pending':pending,'page':page,'items':items,'show':mode,'can_edit':write,
         'summary':overview(batch) if has_deltas else '','unlinked':unlinked,
+        'change_count':batch.changes.count(),
         'new_pending':live_pending(batch).filter(pk__in=batch.changes.filter(notice='quote').values('item_id')).count()
                       if batch.changes.filter(delta__isnull=False).exists() else None,
         'in_archive':PriceReviewBatch.objects.filter(ready=True,pk__gt=pk).exclude(kind='refresh').exists()})

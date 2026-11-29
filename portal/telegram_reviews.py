@@ -180,7 +180,10 @@ def change_cards(batch,number,target,*,alerts=False):
         if not e:raise PermissionDenied
         keys=[]
         if e.page_url:keys.append([{'text':'صفحهٔ منبع','url':e.page_url}])
-        keys.append([{'text':'متن کامل تغییر در پنل','url':batch_url(batch.pk)+'?event='+str(e.pk)}])
+        from urllib.parse import urlencode
+        path=reverse('admin:price_review',args=[batch.pk],query={'event':e.pk})
+        label='بررسی و افزودن همین محصول در پنل' if not e.item_id and e.kind in ('added','discovered') else 'متن کامل تغییر در پنل'
+        keys.append([{'text':label,'url':'https://dawnpanel.ir/login/?'+urlencode({'next':path})}])
         if e.item_id:keys.append([button(batch,'detaila','مقایسه و بررسی قیمت فروش',item=e.item_id)])
         keys.append([button(batch,'events','بازگشت به تغییرات',page=number)])
         c=(batch.supplier_comparisons or {}).get(str(e.item.link_id) if e.item_id else f'e:{e.pk}')
