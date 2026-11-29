@@ -494,6 +494,54 @@ class PriceSyncTests(TransactionTestCase):
         self.assertEqual(self.client.post(current,{'sale_price':'35001','stamp':refused.context['stamp']}).status_code,200)
         self.product.refresh_from_db();self.assertEqual(self.product.fixed_sale,35000)
 
+    def test_report_rejects_only_one_price_and_old_reject_cannot_touch_a_new_observation(self):
+        from .models import Audit,PriceReviewBatch,ProductSaleOverride
+        from django.test import Client
+        staff=self._tools_staff('change_sourceproduct','change_product')
+        ProductSaleOverride.objects.create(product=self.product,units=1,amount=2750)
+        other=Product.objects.create(name='Second plan',price=1000,category=self.category)
+        link=SourceProduct.objects.create(source='premstore',external_id='29',product_id=other.pk,last_price=900)
+        self.rows.append(dict(self.rows[0],external_id='29',price=1200))
+        batch=PriceReviewBatch.objects.get(pk=self.fetch()['review_batch'])
+        i=batch.items.get(link=self.link);j=batch.items.get(link=link);url=f'/admin/prices/reviews/{batch.pk}/'
+        post={'decision':'reject','item':i.pk}
+        secure=Client(enforce_csrf_checks=True);secure.force_login(staff)
+        self.assertEqual(secure.post(url,post).status_code,403)
+        self.assertEqual(self.client.post(url,{'decision':'reject'}).status_code,404)
+        self.assertEqual(self.client.post(url,{**post,'item':[i.pk,j.pk]}).status_code,404)
+        self.client.post(url,post);self.client.post(url,post)
+        i.refresh_from_db();self.product.refresh_from_db();self.link.refresh_from_db();link.refresh_from_db()
+        self.assertEqual((i.decision,self.link.review_status,self.product.price,self.product.fixed_sale,link.review_status),
+                         ('rejected','rejected',1000,2750,'pending'))
+        self.rows[1]['price']=1400;self.fetch()
+        self.client.post(url,{**post,'item':j.pk});j.refresh_from_db();link.refresh_from_db()
+        self.assertEqual((j.decision,link.review_status,link.proposed_price),('stale','pending',1400))
+        self.assertEqual(Audit.objects.filter(action='source.price.reject').count(),1)
+
+    def test_draft_reject_and_edit_confirm_are_separate_atomic_decisions_with_supplier_evidence_preserved(self):
+        from .models import Audit,SourceChange,SupplierCatalogSnapshot
+        self._tools_staff('change_product','change_sourceproduct','add_product','add_category')
+        url,_=self._report_with_additions()
+        a,b=self.client.get(url).context['unlinked']
+        reject={'decision':'reject_draft','event':b.pk,'stamp':b.draft_stamp}
+        self.client.post(url,{**reject,'stamp':a.draft_stamp});b.refresh_from_db();self.assertEqual(b.draft_decision,'')
+        self.client.post(url,reject);self.client.post(url,reject)
+        self.client.post(url,{**reject,'decision':'add_draft'});b.refresh_from_db()
+        self.assertEqual(b.draft_decision,'rejected');self.assertEqual(Product.objects.count(),1)
+        self.assertFalse(Category.objects.filter(name='New category').exists())
+        edit={'decision':'edit_draft','event':a.pk,'stamp':a.draft_stamp,'merchant_name':'نام اختصاصی فروشگاه',
+              'merchant_description':'متن فروشگاه','sale_price':'۱۲۳٬۴۵۶','price':1,'price_per':1,'show_on_telegram':'1'}
+        self.client.post(url,{**edit,'sale_price':'-1'});self.client.post(url,{**edit,'merchant_name':''})
+        self.assertFalse(SourceProduct.objects.filter(external_id=a.external_id).exists())
+        self.client.post(url,edit);self.client.post(url,edit);self.client.post(url,{**edit,'decision':'reject_draft'})
+        l=SourceProduct.objects.get(source=a.source,external_id=a.external_id);p=Product.objects.get(pk=l.product_id)
+        self.assertEqual((p.name,p.description,p.price,p.fixed_sale,p.price_per),(edit['merchant_name'],'متن فروشگاه',75000,123456,1000))
+        self.assertEqual((p.is_active,p.show_on_website,p.show_on_telegram,l.last_price,l.feed_units),(False,False,False,75000,1000))
+        self.assertEqual(SupplierCatalogSnapshot.objects.get(pk=a.source).entries[a.external_id][0],a.label)
+        self.assertEqual(SourceChange.objects.get(pk=a.pk).draft_decision,'added')
+        self.assertEqual(Audit.objects.filter(action='source.draft.reject').count(),1)
+        self.assertEqual(Audit.objects.filter(action='source.draft.add').count(),1)
+
     @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71]}})
     def test_telegram_detail_escapes_product_and_confirms_only_the_selected_row(self):
         from .models import OrderDelivery,PriceReviewItem

@@ -12,6 +12,13 @@ requires category-add permission; existing products are never overwritten.
 In **قیمت‌های منتظر تأیید**, **تأیید همین قیمت** applies only that observation
 and preserves the merchant's current markup or fixed sale. Bulk approval is
 available on the pending-price tab; it doesn't import supplier additions.
+Each actionable report card offers **تأیید**, **ویرایش و تأیید**, and **رد**.
+Opening the inline editor does not make a decision. Pending prices can be
+confirmed with their current method, set to an exact pre-tax amount, or
+confirmed with a new markup. Rejecting preserves the live sale. A new offer
+can instead become an inactive draft with a merchant name, description and
+optional fixed selling price, or be declined for that report without creating
+a category/product. Supplier evidence remains independent of these edits.
 Each changed ID gets one report entry with **all** changed public offer fields
 and the previous/new values. This includes names, prices, quoted units, stock
 transitions, order limits, plan/category, descriptions and validated source

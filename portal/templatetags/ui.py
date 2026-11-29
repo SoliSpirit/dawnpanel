@@ -31,6 +31,13 @@ def fa_decimal(value):
     if '.' in text:text=text.rstrip('0').rstrip('.')
     return text.translate(str.maketrans('0123456789,.','۰۱۲۳۴۵۶۷۸۹٬٫'))
 
+
+@register.simple_tag
+def review_page_links(page):
+    total=page.paginator.num_pages
+    pages=(range(1,total+1) if total<=7 else page.paginator.get_elided_page_range(page.number,on_each_side=1,on_ends=1))
+    return [n if isinstance(n,int) else None for n in pages]
+
 @register.simple_tag
 def platform_icon(name):
     if name=='other':return icon('grid')

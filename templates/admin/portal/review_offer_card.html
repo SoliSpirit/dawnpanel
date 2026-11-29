@@ -1,0 +1,41 @@
+{% load ui l10n %}
+<article class="rv-card" id="event-{{ e.pk|unlocalize }}" aria-labelledby="rv-event-name-{{ e.pk|unlocalize }}">
+  <div class="rv-main">
+    <div class="rv-meta"><span class="rv-origin">{% icon 'store' %} {{ e.source_label }} <span class="rv-dot">·</span> <bdi dir="ltr">#{{ e.external_id }}</bdi></span>
+      <span class="rv-badge" data-tone="{% if e.draft_decision == 'rejected' or e.kind == 'removed' %}rose{% elif e.kind == 'added' or e.kind == 'discovered' %}green{% else %}blue{% endif %}">{% if e.draft_decision == 'rejected' %}رد شده{% elif e.draft_decision == 'added' %}پیش‌نویس ساخته شد{% else %}{{ e.get_kind_display }}{% endif %}</span>
+    </div>
+    <h2 id="rv-event-name-{{ e.pk|unlocalize }}"><bdi>{{ e.label }}</bdi></h2>
+    {% if e.draft_row %}
+      <div class="rv-offer-quote"><span>قیمت فعلی منبع برای {{ e.draft_row.price_per|fa_number }} عدد</span><strong><bdi>{{ e.draft_row.price|fa_number }}</bdi> <small>تومان</small></strong></div>
+      <dl class="rv-facts"><div><dt>محدودهٔ سفارش</dt><dd>{{ e.draft_row.min_order|fa_number }} تا {{ e.draft_row.max_order|fa_number }} عدد</dd></div>
+        <div><dt>دسته‌بندی</dt><dd>{{ e.draft_row.category }}{% if e.new_category %} (جدید){% endif %}</dd></div></dl>
+      {% if e.draft_row.name != e.label %}<p class="rv-note">نام فعلی: {{ e.draft_row.name }}</p>{% endif %}
+      <details class="rv-disclosure"><summary>تغییر ثبت‌شده در گزارش {% icon 'chevron' %}</summary>{% include 'admin/portal/source_delta.html' with e=e only %}</details>
+      <p class="rv-note">پس از تأیید، محصول به‌صورت پیش‌نویس ساخته می‌شود.</p>
+    {% else %}
+      <div class="rv-changes">{% include 'admin/portal/source_delta.html' with e=e only %}</div>
+      <p class="rv-note">{{ e.draft_note|default:'این تغییر پیشنهاد قیمت فروش ندارد.' }}</p>
+    {% endif %}
+    {% if e.supplier_comparison %}<details class="rv-disclosure"><summary>مقایسهٔ دو منبع هنگام بستن گزارش {% icon 'chevron' %}</summary>{% include 'admin/portal/supplier_quotes.html' with summary=e.supplier_comparison only %}</details>{% endif %}
+  </div>
+  {% if e.draft_stamp %}
+    <div class="rv-actions">
+      <form method="post">{% csrf_token %}<input type="hidden" name="event" value="{{ e.pk|unlocalize }}"><input type="hidden" name="stamp" value="{{ e.draft_stamp }}"><button class="rv-btn rv-primary" name="decision" value="add_draft" aria-label="تأیید و افزودن پیش‌نویس: {{ e.label }}">{% icon 'plus' %} تأیید و افزودن پیش‌نویس</button></form>
+      <a class="rv-btn rv-edit" href="#{{ e.edit_key }}" aria-controls="{{ e.edit_key }}" aria-label="ویرایش و تأیید: {{ e.label }}">{% icon 'pen' %} ویرایش و تأیید</a>
+      <form method="post">{% csrf_token %}<input type="hidden" name="event" value="{{ e.pk|unlocalize }}"><input type="hidden" name="stamp" value="{{ e.draft_stamp }}"><button class="rv-btn rv-reject" name="decision" value="reject_draft" aria-label="رد افزودن: {{ e.label }}">{% icon 'x-circle' %} رد</button></form>
+    </div>
+    <section id="{{ e.edit_key }}" class="rv-editor" tabindex="-1" aria-label="ویرایش پیش‌نویس {{ e.label }}">
+      <div class="rv-editor-head"><h3>ویرایش پیش‌نویس فروشگاه</h3><a href="#event-{{ e.pk|unlocalize }}">بستن</a></div>
+      <form method="post" class="rv-form">{% csrf_token %}<input type="hidden" name="event" value="{{ e.pk|unlocalize }}"><input type="hidden" name="stamp" value="{{ e.draft_stamp }}">
+        <label>نام محصول<input type="text" name="merchant_name" maxlength="500" required value="{{ e.draft_row.name }}"></label>
+        <label>توضیحات فروشگاه<textarea name="merchant_description" rows="3">{{ e.draft_row.description }}</textarea></label>
+        <label>قیمت فروش ثابت برای {{ e.draft_row.price_per|fa_number }} عدد (تومان، اختیاری)<input name="sale_price" inputmode="numeric" dir="ltr" maxlength="24" placeholder="{{ e.draft_row.price|fa_number }}"></label>
+        <p>اگر مبلغ را خالی بگذاری، فروش با قیمت پایهٔ منبع محاسبه می‌شود.</p>
+        <button class="rv-btn rv-primary" name="decision" value="edit_draft">ذخیرهٔ تغییرات و تأیید پیش‌نویس</button>
+      </form>
+    </section>
+  {% endif %}
+  <footer class="rv-links">{% include 'admin/portal/supplier_page_link.html' with url=e.page_url label=e.label only %}
+    {% if e.linked_product %}<a href="{% url 'admin:portal_product_change' e.linked_product.pk %}">{% icon 'box' %} مشاهدهٔ محصول در مدیریت</a>{% endif %}
+  </footer>
+</article>

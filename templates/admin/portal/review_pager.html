@@ -1,0 +1,10 @@
+{% load ui %}
+{% if page.has_other_pages %}{% review_page_links page as numbers %}
+<nav class="rv-pager" aria-label="صفحه‌بندی گزارش">
+  <div class="rv-page-info"><strong>صفحهٔ {{ page.number|fa_number }} از {{ page.paginator.num_pages|fa_number }}</strong><span>نمایش {{ page.start_index|fa_number }} تا {{ page.end_index|fa_number }} از {{ page.paginator.count|fa_number }} مورد</span></div>
+  <div class="rv-page-controls">
+    {% if page.has_previous %}<a class="rv-step rv-prev" rel="prev" href="{% querystring page=page.previous_page_number %}#rv-results" aria-label="صفحهٔ قبلی">{% icon 'chevron' %} قبلی</a>{% else %}<span class="rv-step rv-prev" aria-disabled="true">{% icon 'chevron' %} قبلی</span>{% endif %}
+    <div class="rv-numbers">{% for n in numbers %}{% if not n %}<span class="rv-gap" aria-hidden="true">…</span>{% elif n == page.number %}<span class="rv-page" aria-current="page" aria-label="صفحهٔ فعلی، {{ n|fa_number }}">{{ n|fa_number }}</span>{% else %}<a class="rv-page" href="{% querystring page=n %}#rv-results" aria-label="صفحهٔ {{ n|fa_number }}">{{ n|fa_number }}</a>{% endif %}{% endfor %}</div>
+    {% if page.has_next %}<a class="rv-step rv-next" rel="next" href="{% querystring page=page.next_page_number %}#rv-results" aria-label="صفحهٔ بعدی">بعدی {% icon 'chevron' %}</a>{% else %}<span class="rv-step rv-next" aria-disabled="true">بعدی {% icon 'chevron' %}</span>{% endif %}
+  </div>
+</nav>{% endif %}

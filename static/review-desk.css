@@ -1,0 +1,141 @@
+/* Supplier review desk. Logical positioning follows the Persian reading order. */
+.rv-desk, .rv-pager {
+  color:var(--dp-ink); font-variant-numeric:tabular-nums;
+  --rv-quiet:#506769; --rv-danger:#973b42; --rv-shadow:0 3px 12px #17333508;
+}
+html[data-theme="dark"] :is(.rv-desk,.rv-pager) {
+  --rv-quiet:#b5c6c4; --rv-danger:#f2abb1; --rv-shadow:0 3px 12px #0002;
+}
+.rv-desk {width:100%; max-width:1160px; margin-inline:auto; display:grid; gap:14px}
+.rv-desk *, .rv-pager * {box-sizing:border-box}
+.rv-desk :is(h1,h2,h3,p,dl,dt,dd), .rv-desk form {margin:0}
+.rv-desk :is(button,input,textarea) {font:inherit}
+.rv-desk .ui-icon, .rv-pager .ui-icon {inline-size:17px; block-size:17px; flex:none}
+.rv-desk :is(a,button,summary,input,textarea):focus-visible, .rv-pager a:focus-visible {
+  outline:3px solid var(--dp-accent); outline-offset:3px;
+}
+.rv-heading,.rv-toolbar,.rv-meta,.rv-editor-head,.rv-caption {
+  display:flex; align-items:center; justify-content:space-between; gap:6px 14px; flex-wrap:wrap;
+}
+.rv-heading {padding-block:4px}
+.rv-kicker,.rv-origin,.rv-back,.rv-bulk {display:inline-flex; align-items:center; gap:7px}
+.rv-kicker,.rv-origin,.rv-caption,.rv-note {font-size:12px; line-height:1.7; color:var(--rv-quiet)}
+.rv-kicker .ui-icon,.rv-origin .ui-icon {color:var(--dp-accent)}
+.rv-heading h1 {font-size:clamp(22px,3vw,30px); font-weight:780; color:var(--dp-ink)}
+.rv-back {min-height:44px; font-weight:600}
+.rv-toolbar {align-items:center; padding-block:4px}
+.rv-tabs {display:flex; flex-wrap:wrap; gap:3px; background:var(--dp-soft); border:1px solid var(--dp-line); border-radius:14px; padding:3px}
+.rv-tabs a {display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:42px; padding:5px 12px; border-radius:10px; color:var(--rv-quiet); font-size:13px; font-weight:620}
+.rv-tabs a[aria-current],.rv-tabs a:hover {background:var(--dp-surface); color:var(--dp-ink)}
+.rv-tabs a[aria-current] {box-shadow:var(--rv-shadow)}
+.rv-tabs a span {padding-inline:6px; background:var(--dp-surface); border-radius:6px; font-size:12px}
+.rv-tabs a[aria-current] span {background:var(--dp-tint); color:var(--dp-accent)}
+.rv-bulk {padding:7px 12px; min-height:44px; color:var(--rv-quiet); background:transparent; border:1px solid var(--dp-line); border-radius:10px; cursor:pointer}
+.rv-context {padding-inline-start:12px; border-inline-start:2px solid var(--dp-line); color:var(--rv-quiet); font-size:13px}
+.rv-list {display:grid; gap:16px; align-items:start; grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr))}
+.rv-list,.rv-archive,.rv-card,.rv-editor {scroll-margin-block-start:16px}
+.rv-card {
+  min-width:0; container-type:inline-size; background:var(--dp-surface); color:var(--dp-ink);
+  border:1px solid var(--dp-line); border-radius:16px; box-shadow:var(--rv-shadow);
+}
+.rv-card:target {outline:2px solid var(--dp-accent); outline-offset:2px}
+.rv-main {display:grid; gap:11px; padding:16px 20px 12px; min-width:0}
+.rv-meta {line-height:1.4}
+.rv-dot {opacity:.7}
+.rv-badge {display:inline-flex; align-items:center; gap:5px; padding:4px 9px; border-radius:20px; font-weight:650; font-size:11px; color:var(--tone-fg); background:var(--tone-bg)}
+.rv-badge::before {content:""; width:6px; height:6px; border-radius:50%; background:currentColor}
+.rv-main h2 {font-size:clamp(16px,1.6vw,19px); line-height:1.65; font-weight:760; overflow-wrap:anywhere; color:var(--dp-ink)}
+.rv-ledger {width:100%; table-layout:fixed; border:0; border-collapse:collapse; background:transparent; font-size:14px}
+.rv-ledger tr,.rv-ledger tr:nth-child(even) {background:transparent}
+.rv-ledger th,.rv-ledger td {border:0; padding:7px 4px; background:transparent; vertical-align:middle; line-height:1.6; overflow-wrap:anywhere; text-align:end; letter-spacing:normal}
+.rv-ledger th:first-child {width:31%; text-align:start; padding-inline-start:0}
+.rv-ledger thead th {font-size:11px; font-weight:550; color:var(--rv-quiet); border-block-end:1px solid var(--dp-line)}
+.rv-ledger tbody th {font-size:13px; font-weight:550; color:var(--dp-ink)}
+.rv-ledger td {font-size:15px; font-weight:650; color:var(--dp-ink)}
+.rv-ledger td:nth-child(2) {color:var(--rv-quiet); font-weight:500}
+.rv-ledger td:last-child,.rv-ledger th:last-child {padding-inline-end:0}
+.rv-ledger tr.rv-sale-line>* {border-block-start:1px dashed var(--dp-line)}
+.rv-ledger .rv-sale-line strong {color:var(--dp-accent); font-size:20px; font-weight:800}
+.rv-ledger td small {display:block; font-size:11px; color:var(--rv-quiet)}
+.rv-caption {justify-content:start; margin-block-start:-7px; font-size:11.5px}
+.rv-difference {font-weight:600; color:var(--dp-ink)}
+.rv-changes {display:grid; gap:5px; font-size:13px; overflow-wrap:anywhere}
+.rv-card .op-source-deltas {gap:6px}
+.rv-card .op-source-deltas>div,.rv-facts>div {display:grid; grid-template-columns:1fr 1fr; gap:2px 12px; border-inline-start:2px solid var(--dp-line); padding:5px 9px; border-radius:0; background:none}
+.rv-card .op-source-deltas dt {grid-column:1/-1}
+.rv-card .op-source-deltas dd {font-size:13px; overflow-wrap:anywhere}
+.rv-offer-quote {display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 10px; padding-block:7px; border-block:1px solid var(--dp-line)}
+.rv-offer-quote>span,.rv-facts dt {font-size:13px; color:var(--rv-quiet)}
+.rv-offer-quote strong {color:var(--dp-accent); font-size:21px; font-weight:800}
+.rv-offer-quote small {font-size:12px; font-weight:500}
+.rv-facts {display:grid; gap:4px}
+.rv-facts>div {display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; border:0; padding:0; font-size:13px; overflow-wrap:anywhere}
+.rv-actions {display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:2px 20px 13px}
+.rv-btn {display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:44px; padding:6px 13px; border:1px solid transparent; border-radius:10px; font:inherit; font-size:13px; font-weight:650; line-height:1.6; cursor:pointer}
+.rv-actions form:last-child:not(:first-child) {margin-inline-start:auto}
+.rv-btn.rv-primary {background:var(--dp-accent); color:var(--dp-surface)}
+.rv-btn.rv-edit,.rv-btn.rv-edit:visited {background:var(--dp-soft); color:var(--dp-ink); border-color:var(--dp-line)}
+.rv-btn.rv-reject {padding-inline:8px; color:var(--rv-danger); background:transparent}
+.rv-btn:hover,.rv-bulk:hover {filter:brightness(.93)}
+.rv-links {display:flex; align-items:center; flex-wrap:wrap; gap:0 16px; padding:2px 20px; border-block-start:1px solid var(--dp-line); border-radius:0 0 16px 16px; background:color-mix(in srgb,var(--dp-soft) 45%,var(--dp-surface))}
+.rv-links :is(a,small) {display:inline-flex; align-items:center; gap:5px; min-height:40px; font-size:12px; font-weight:550; line-height:1.6; color:var(--rv-quiet)}
+.rv-links a:hover,.rv-back:hover {color:var(--dp-accent); text-decoration:underline; text-underline-offset:3px}
+.rv-links .ui-icon {width:15px; height:15px}
+.rv-editor {display:none; margin:0 20px 14px; padding:12px 14px; background:var(--dp-soft); border-radius:12px}
+.rv-editor:target {display:grid; gap:12px}
+.rv-editor-head h3 {font-size:15px}
+.rv-editor-head a {padding:5px; font-size:13px}
+.rv-form,.rv-form label {display:grid; gap:6px; min-width:0}
+.rv-form {gap:12px; font-size:13px}
+.rv-form input,.rv-form textarea {width:100%; min-width:0; box-sizing:border-box; background:var(--dp-surface); color:var(--dp-ink); padding:8px 12px; border:1px solid var(--dp-line); border-radius:8px}
+.rv-form textarea {resize:vertical}
+.rv-form .rv-btn {justify-self:start}
+.rv-disclosure {font-size:13px; min-width:0}
+.rv-disclosure summary {display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:40px; cursor:pointer; color:var(--dp-accent); font-weight:620; list-style:none}
+.rv-disclosure summary::-webkit-details-marker {display:none}
+.rv-disclosure summary .ui-icon {width:14px; transform:rotate(-90deg)}
+.rv-disclosure[open]>summary .ui-icon {transform:rotate(90deg)}
+.rv-disclosure[open]>summary {margin-block-end:6px}
+.rv-empty {display:flex; align-items:center; gap:10px; padding:20px; color:var(--rv-quiet); border:1px dashed var(--dp-line); border-radius:12px}
+
+/* Same station at both ends of the archive and the report. No scrollable row of digits. */
+.rv-archive {display:grid; gap:8px}
+.rv-pager {display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px 20px; padding:14px 18px; margin-block-start:4px; border:1px solid var(--dp-line); border-radius:14px; background:var(--dp-surface)}
+.rv-page-info {display:grid; font-size:13px; line-height:1.6}
+.rv-page-info span {font-size:12px; color:var(--rv-quiet)}
+.rv-page-controls,.rv-numbers {display:flex; align-items:center; gap:4px}
+.rv-page-controls {flex-wrap:wrap; gap:5px 9px}
+.rv-page,.rv-step,.rv-gap {display:inline-flex; align-items:center; justify-content:center; min-height:44px; line-height:1; border-radius:9px; font-size:14px; font-weight:650}
+.rv-page {min-width:40px; padding:6px; color:var(--dp-ink)}
+.rv-page[aria-current] {background:var(--dp-accent); color:var(--dp-surface)}
+.rv-step {gap:5px; padding:6px 11px; border:1px solid var(--dp-line); color:var(--dp-ink); background:var(--dp-soft)}
+.rv-step[aria-disabled] {color:var(--rv-quiet); opacity:.58; background:transparent}
+.rv-step.rv-prev .ui-icon {transform:rotate(180deg)}
+.rv-gap {min-width:17px; color:var(--rv-quiet)}
+.rv-pager a:hover {background:var(--dp-tint); color:var(--dp-accent)}
+@container (max-width:375px) {
+  .rv-main {padding:13px 14px 10px; gap:9px}
+  .rv-actions {padding:3px 14px 12px; gap:5px}
+  .rv-btn {padding-inline:8px; font-size:12px}
+  .rv-links {padding-inline:14px; gap:0 10px}
+  .rv-editor {margin-inline:14px}
+}
+@container (max-width:335px) {
+  .rv-actions:has(.rv-reject) {display:grid; grid-template-columns:repeat(2,minmax(0,1fr))}
+  .rv-actions:has(.rv-reject)>form:first-child {grid-column:1/-1}
+  .rv-actions:has(.rv-reject) .rv-btn {width:100%}
+  .rv-actions form:last-child:not(:first-child) {margin-inline-start:0}
+}
+@media (max-width:700px) {
+  .rv-toolbar {align-items:stretch}
+  .rv-tabs {flex:1 1 auto}
+  .rv-tabs a {flex:1 1 auto; padding:4px 9px; font-size:12px}
+  .rv-pager {justify-content:center; padding:12px}
+  .rv-page-info {text-align:center; flex:1 1 100%}
+  .rv-page-controls {display:grid; grid-template-columns:1fr 1fr; width:100%}
+  .rv-numbers {grid-column:1/-1; grid-row:1; justify-content:center; flex-wrap:wrap; gap:2px}
+  .rv-page {min-width:36px}
+}
+@media (forced-colors:active) {
+  .rv-btn,.rv-badge,.rv-page[aria-current],.rv-tabs [aria-current] {border:2px solid ButtonText}
+}

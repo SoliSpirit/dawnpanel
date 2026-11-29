@@ -1,0 +1,52 @@
+{% load ui l10n %}
+<article class="rv-card" id="item-{{ i.pk|unlocalize }}" aria-labelledby="rv-name-{{ i.pk|unlocalize }}">
+  <div class="rv-main">
+    <div class="rv-meta">
+      <span class="rv-origin">{% icon 'store' %} {{ i.source_label }}{% if i.units %}<span class="rv-dot">·</span> هر {{ i.units|fa_number }} عدد{% endif %}</span>
+      <span class="rv-badge" data-tone="{{ i.badge_tone }}">{{ i.current_label }}</span>
+    </div>
+    <h2 id="rv-name-{{ i.pk|unlocalize }}"><bdi>{{ i.label }}</bdi></h2>
+    {% if i.event %}<div class="rv-changes"><strong>{{ i.event.get_kind_display }}</strong>{% include 'admin/portal/source_delta.html' with e=i.event only %}</div>{% endif %}
+    <table class="rv-ledger" aria-label="مقایسهٔ قیمت منبع و فروش، به تومان">
+      <thead><tr><th scope="col">تومان</th><th scope="col">قبلی</th><th scope="col">تازه</th></tr></thead>
+      <tbody><tr><th scope="row">قیمت منبع</th>
+        <td><bdi>{{ i.previous|default_if_none:'—'|fa_number }}</bdi>{% if i.previous_units and i.previous_units != i.units %}<small>هر {{ i.previous_units|fa_number }} عدد</small>{% endif %}</td>
+        <td><bdi>{{ i.observed|default_if_none:'—'|fa_number }}</bdi></td></tr>
+      <tr class="rv-sale-line"><th scope="row">{% if i.decision == 'applied' %}فروش تأییدشده{% elif i.decision == 'rejected' %}فروش پیشنهادیِ ردشده{% elif i.fixed_before != None %}فروش ثابت{% else %}فروش پیشنهادی{% endif %}</th>
+        <td><bdi>{{ i.sale_before|default_if_none:'—'|fa_number }}</bdi>{% if i.before_units and i.before_units != i.units %}<small>هر {{ i.before_units|fa_number }} عدد</small>{% endif %}</td>
+        <td><strong><bdi>{{ i.sale_after|default_if_none:'—'|fa_number }}</bdi></strong></td></tr></tbody>
+    </table>
+    <div class="rv-caption"><span>فروش پیش از مالیات{% if i.units %} · هر {{ i.units|fa_number }} عدد{% endif %}</span>
+      {% if i.delta_amount %}<span class="rv-difference">{% if i.sale_delta > 0 %}افزایش{% else %}کاهش{% endif %} فروش: {{ i.delta_amount|fa_number }} تومان</span>{% endif %}
+    </div>
+    {% if i.feed_units and i.feed_units != i.units %}<p class="rv-note">تعداد اعلام‌شدهٔ منبع: {{ i.feed_units|fa_number }} · مبنای تعیین‌شده: {{ i.units|fa_number }}</p>{% endif %}
+    {% if not i.editable and i.live_sale != None %}<p class="rv-note">فروش فعلی: <strong>{{ i.live_sale|fa_number }} تومان</strong> برای {{ i.live_units|fa_number }} عدد</p>{% endif %}
+    {% if i.supplier_comparison %}<details class="rv-disclosure"><summary>مقایسهٔ دو منبع هنگام بستن گزارش {% icon 'chevron' %}</summary>{% include 'admin/portal/supplier_quotes.html' with summary=i.supplier_comparison primary=True only %}</details>{% endif %}
+  </div>
+  {% if can_edit and i.editable %}
+  <div class="rv-actions">
+    {% if i.status == 'pending' %}<form method="post">{% csrf_token %}<input type="hidden" name="item" value="{{ i.pk|unlocalize }}"><button class="rv-btn rv-primary" name="decision" value="approve" aria-label="تأیید همین قیمت: {{ i.label }}">{% icon 'check-circle' %} تأیید همین قیمت</button></form>{% endif %}
+    <a class="rv-btn rv-edit" href="#{{ i.edit_key }}" aria-controls="{{ i.edit_key }}" aria-label="ویرایش و تأیید: {{ i.label }}">{% icon 'pen' %} ویرایش و تأیید</a>
+    {% if i.status == 'pending' %}<form method="post">{% csrf_token %}<input type="hidden" name="item" value="{{ i.pk|unlocalize }}"><button class="rv-btn rv-reject" name="decision" value="reject" aria-label="رد پیشنهاد: {{ i.label }}">{% icon 'x-circle' %} رد</button></form>{% endif %}
+  </div>
+  <section id="{{ i.edit_key }}" class="rv-editor" tabindex="-1" aria-label="ویرایش و تأیید {{ i.label }}">
+    <div class="rv-editor-head"><h3>ویرایش قیمت فروش</h3><a href="#item-{{ i.pk|unlocalize }}">بستن</a></div>
+    <form class="rv-form" method="post">{% csrf_token %}<input type="hidden" name="item" value="{{ i.pk|unlocalize }}">
+      <label>قیمت فروش ثابت برای {{ i.units|fa_number }} عدد (تومان)<input type="text" name="sale_price" dir="ltr" inputmode="numeric" maxlength="24" value="{{ i.sale_after|unlocalize }}" required></label>
+      <button class="rv-btn rv-primary" name="decision" value="fixed">ثبت مبلغ و تأیید همین محصول</button>
+    </form>
+    <details class="rv-disclosure"><summary>محاسبهٔ فروش با درصد سود {% icon 'chevron' %}</summary>
+      <form class="rv-form" method="post">{% csrf_token %}<input type="hidden" name="item" value="{{ i.pk|unlocalize }}">
+        <label>درصد سود روی قیمت منبع<input name="markup" inputmode="decimal" dir="ltr" value="{{ i.markup|unlocalize }}" required maxlength="12"></label>
+        <p>فروش محاسبه‌شده: <output data-price-preview="{{ i.observed|unlocalize }}">{{ i.percent_sale|fa_number }} تومان</output></p>
+        <button class="rv-btn rv-primary" name="decision" value="one">تأیید با این درصد</button>
+      </form>
+    </details>
+  </section>
+  {% elif can_edit %}<div class="rv-actions"><a class="rv-btn rv-edit" href="{% url 'admin:current_sale_price' batch.pk i.pk %}">{% icon 'pen' %} ویرایش قیمت فعلی محصول</a></div>{% endif %}
+  <footer class="rv-links">
+    {% include 'admin/portal/supplier_page_link.html' with url=i.source_page label=i.label only %}
+    {% if i.has_live_mapping %}<a href="{% url 'admin:supplier_comparison' i.product_id %}" aria-label="مشاهدهٔ مقایسهٔ فعلی منابع برای {{ i.label }}">{% icon 'transfer' %} مقایسهٔ منابع</a>{% endif %}
+    {% if can_edit %}<a href="{% url 'admin:pack_editor' i.product_id %}" aria-label="تنظیم مبنای قیمت {{ i.label }}">{% icon 'sliders' %} مبنای قیمت</a>{% endif %}
+  </footer>
+</article>

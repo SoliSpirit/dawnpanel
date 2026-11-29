@@ -625,6 +625,7 @@ class SourceChange(models.Model):
     delta=models.JSONField(null=True,editable=False)
     # Empty for history-only changes already observed in a targeted check.
     notice=models.CharField(max_length=8,blank=True,default='',db_default='',editable=False)
+    draft_decision=models.CharField(max_length=8,blank=True,default='',db_default='',editable=False)
     label=models.CharField(max_length=500)
     before=models.PositiveBigIntegerField(null=True)
     after=models.PositiveBigIntegerField(null=True)

@@ -216,29 +216,33 @@ def report(request,site,pk):
         do=request.POST.get('decision')
         if do=='confirm_all':
             return render(request,'admin/portal/price_confirm.html',{**site.each_context(request),'title':'تأیید همهٔ پیشنهادهای گزارش','batch':batch,'pending':pending})
-        if do=='add_draft':
-            from .source_drafts import approve_draft
+        if do in ('add_draft','reject_draft','edit_draft'):
+            from .source_drafts import decide_draft
             values=request.POST.getlist('event')
             if len(values)!=1 or not re.fullmatch(r'[1-9][0-9]{0,17}',values[0]):raise PermissionDenied
-            try:created=approve_draft(request,site,pk,int(values[0]),request.POST.get('stamp',''))
-            except BusinessError as exc:messages.error(request,str(exc))
+            try:changed=decide_draft(request,site,pk,int(values[0]),request.POST.get('stamp',''),do)
+            except BusinessError as exc:
+                messages.error(request,str(exc))
+                if do=='edit_draft':return redirect(request.get_full_path()+f'#edit-event-{values[0]}')
             else:
-                if created:messages.success(request,'همین محصول به‌صورت پیش‌نویس اضافه شد.')
-                else:messages.info(request,'این محصول قبلاً به فروشگاه اضافه شده است.')
+                if not changed:messages.info(request,'این ردیف قبلاً تعیین تکلیف شده است.')
+                elif do=='reject_draft':messages.success(request,'افزودن همین محصول رد شد.')
+                else:messages.success(request,'همین محصول به‌صورت پیش‌نویس اضافه شد.')
             return redirect(request.get_full_path()+f'#event-{values[0]}')
-        if do not in ('all','approve','one','fixed'):raise PermissionDenied
+        if do not in ('all','approve','reject','one','fixed'):raise PermissionDenied
         item=None;markup=fixed=None
-        if do in ('approve','one','fixed'):
+        if do in ('approve','reject','one','fixed'):
             values=request.POST.getlist('item')
             if len(values)!=1 or not re.fullmatch(r'[1-9][0-9]{0,17}',values[0]):raise PermissionDenied
-            item=get_object_or_404(batch.items,pk=int(values[0]),**({'status':'pending'} if do=='approve' else {}))
+            item=get_object_or_404(batch.items,pk=int(values[0]),**({'status':'pending'} if do in ('approve','reject') else {}))
             try:
                 if do=='fixed':fixed=toman_input(request.POST.get('sale_price'))
                 elif do=='one':markup=ProfitPercentField().clean(request.POST.get('markup'))
             except ValidationError as exc:
-                messages.error(request,exc.messages[0]);return redirect(request.get_full_path()+f'#item-{item.pk}')
-        n,s=decide(pk,item_pk=item.pk if item else None,markup=markup,fixed_sale=fixed,actor=request.user,request=request,site=site)
+                messages.error(request,exc.messages[0]);return redirect(request.get_full_path()+f'#edit-item-{item.pk}')
+        n,s=decide(pk,item_pk=item.pk if item else None,markup=markup,fixed_sale=fixed,reject=do=='reject',actor=request.user,request=request,site=site)
         if item and n and do=='approve':messages.success(request,f'قیمت پیشنهادی «{item.label}» تأیید شد.')
+        elif item and n and do=='reject':messages.success(request,f'پیشنهاد قیمت «{item.label}» رد شد.')
         elif item and n and fixed is not None:messages.success(request,f'فروش هر {fa_number(item.units)} عدد «{item.label}» روی {fa_number(fixed)} تومان ثبت شد.')
         elif item and not n:messages.info(request,'قیمت تازه‌ای ثبت نشد. وضعیت ردیف و قیمت فعلی محصول را ببینید.')
         else:messages.info(request,f'{fa_number(n)} تأیید شد · {fa_number(s)} قدیمی یا متعارض بود.')
@@ -269,7 +273,7 @@ def report(request,site,pk):
                 i=display_row(event.item);i.event=event;items.append(i)
             else:
                 event.supplier_comparison=frozen.get(f'e:{event.pk}');event.source_label=NAMES.get(event.source,event.source)
-                unlinked.append(event)
+                event.edit_key=f'edit-event-{event.pk}';unlinked.append(event)
     else:items=[display_row(i) for i in page]
     if unlinked:
         from .source_drafts import prepare_drafts
@@ -280,6 +284,11 @@ def report(request,site,pk):
         if i.editable and (not p or any(i.link.price_baseline.get(k)!=v for k,v in price_signature(p).items())):
             i.editable=False;i.current_label=LABEL['stale']
         i.live_sale=current_pack(p);i.live_units=p.price_per if p else None
+        i.edit_key=f'edit-item-{i.pk}'
+        i.badge_tone={'pending':'amber','applied':'green','rejected':'rose','conflict':'amber','unavailable':'rose'}.get(
+            i.decision or (i.status if i.current_label!=LABEL['stale'] else 'stale'),'slate')
+        if i.sale_after is not None and i.sale_before is not None and i.before_units and i.before_units==i.units:
+            i.sale_delta=i.sale_after-i.sale_before;i.delta_amount=abs(i.sale_delta)
         i.supplier_comparison=frozen.get(str(i.link_id))
         i.has_live_mapping=bool(p and i.source==i.link.source and i.product_id==i.link.product_id)
     return render(request,'admin/portal/price_report.html',{**site.each_context(request),'title':'مقایسهٔ قیمت منابع','batch':batch,

@@ -3,13 +3,14 @@ import hashlib
 import json
 from datetime import timedelta
 
+from django import forms
 from django.core import signing
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError,transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
-from .models import Audit,Category,Product,ProductVisual,SourceChange,SourceProduct,SourceSyncSettings,SupplierCatalogSnapshot
+from .models import Audit,Category,Product,ProductSaleOverride,ProductVisual,SourceChange,SourceProduct,SourceSyncSettings,SupplierCatalogSnapshot
 from .pricing import BusinessError,MAX_QUANTITY,MAX_TOTAL
 from .source_links import product_page
 from .supplier_compare import SOURCES,key_filter
@@ -17,6 +18,17 @@ from .supplier_compare import SOURCES,key_filter
 
 ADDITIONS=('added','discovered')
 SALT='portal.single-supplier-draft'
+
+
+class DraftEdits(forms.Form):
+    merchant_name=forms.CharField(label='نام محصول',max_length=500)
+    merchant_description=forms.CharField(label='توضیحات فروشگاه',required=False)
+    sale_price=forms.CharField(label='قیمت فروش ثابت',required=False,max_length=24)
+
+    def clean_sale_price(self):
+        from .review_queue import toman_input
+        value=self.cleaned_data['sale_price']
+        return toman_input(value) if value else None
 
 
 def create_draft(row,category,*,observed_at=None):
@@ -98,6 +110,8 @@ def prepare_drafts(events,request,site):
         if key in mapped:
             e.linked_product=products.get(key)
             e.draft_note='این شناسه قبلاً به فروشگاه اضافه شده است.'
+        elif e.draft_decision=='rejected':e.draft_note='افزودن این محصول در این گزارش رد شد.'
+        elif e.draft_decision:e.draft_note='پیش‌نویس این ردیف قبلاً ساخته شده است.'
         elif not can_add:e.draft_note='افزودن این محصول به مجوز افزودن محصول و مدیریت قیمت منبع نیاز دارد.'
         else:
             try:
@@ -111,14 +125,14 @@ def prepare_drafts(events,request,site):
 
 
 @transaction.atomic
-def approve_draft(request,site,batch_pk,event_pk,stamp):
-    if not can_import(request,site):raise PermissionDenied
-    e=get_object_or_404(SourceChange,batch_id=batch_pk,batch__ready=True,pk=event_pk,item__isnull=True,
+def decide_draft(request,site,batch_pk,event_pk,stamp,action):
+    if action not in ('add_draft','edit_draft','reject_draft') or not can_import(request,site):raise PermissionDenied
+    e=get_object_or_404(SourceChange.objects.select_for_update(),batch_id=batch_pk,batch__ready=True,pk=event_pk,item__isnull=True,
                         kind__in=ADDITIONS,source__in=SOURCES)
     # Full scans and simultaneous approvals serialize on this supplier. The
     # mapping's unique constraint also protects against a concurrent CLI import.
     cfg=SourceSyncSettings.objects.select_for_update().filter(source=e.source).first()
-    if SourceProduct.objects.filter(source=e.source,external_id=e.external_id).exists():return False
+    if e.draft_decision or SourceProduct.objects.filter(source=e.source,external_id=e.external_id).exists():return False
     if cfg and cfg.running_until and cfg.running_until>timezone.now():
         raise BusinessError('فهرست این منبع در حال به‌روزرسانی است؛ پس از پایان بررسی دوباره تلاش کنید.')
     snap=SupplierCatalogSnapshot.objects.filter(source=e.source).first()
@@ -127,16 +141,33 @@ def approve_draft(request,site,batch_pk,event_pk,stamp):
         if signing.loads(stamp,salt=SALT,max_age=3600)!=signature(request,e,row):raise signing.BadSignature
     except signing.BadSignature:
         raise BusinessError('مشخصات محصول یا مهلت فرم تغییر کرده است؛ ردیف را دوباره بررسی کنید.') from None
+    category=category_for(request,site,row['category'])
+    audit={'source':e.source,'external_id':e.external_id,'batch':batch_pk,'event':e.pk}
+    if action=='reject_draft':
+        e.draft_decision='rejected';e.save(update_fields=['draft_decision'])
+        Audit.objects.create(actor=request.user,action='source.draft.reject',object_ref=str(e.pk),details=audit)
+        return True
+    merchant=None
+    if action=='edit_draft':
+        form=DraftEdits(request.POST)
+        if not form.is_valid():
+            field=next(iter(form.errors))
+            raise BusinessError(f'{form.fields[field].label}: {form.errors[field][0]}')
+        merchant=form.cleaned_data
     try:
         with transaction.atomic():
-            category=category_for(request,site,row['category']) or Category.objects.create(name=row['category'])
+            category=category or Category.objects.create(name=row['category'])
             p,link=create_draft(row,category,observed_at=cfg.last_success)
+            if merchant is not None:
+                p.name=merchant['merchant_name'];p.description=merchant['merchant_description'];p.save(update_fields=['name','description'])
+                if merchant['sale_price'] is not None:ProductSaleOverride.objects.create(product=p,units=p.price_per,amount=merchant['sale_price'])
             for obj in (p,link):
                 adm=site.get_model_admin(type(obj))
                 if not adm.has_change_permission(request,obj) or not adm.get_queryset(request).filter(pk=obj.pk).exists():
                     raise PermissionDenied
+            e.draft_decision='added';e.save(update_fields=['draft_decision'])
             Audit.objects.create(actor=request.user,action='source.draft.add',object_ref=str(p.pk),details={
-                'source':e.source,'external_id':e.external_id,'batch':batch_pk,'event':e.pk,'price':p.price,'units':p.price_per})
+                **audit,'price':p.price,'units':p.price_per,'edited':merchant is not None,'fixed_sale':merchant and merchant['sale_price']})
     except IntegrityError:
         if SourceProduct.objects.filter(source=e.source,external_id=e.external_id).exists():return False
         raise
