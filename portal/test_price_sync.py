@@ -65,6 +65,45 @@ class PriceSyncTests(TransactionTestCase):
         self.product.refresh_from_db()
         self.assertEqual(self.product.price,1234)
 
+    @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71]}})
+    def test_catalog_changes_include_unmapped_arrivals_and_removals_only_on_complete_scans(self):
+        from .models import SourceChange,PriceReviewBatch,SupplierCatalogSnapshot
+        from .telegram_reviews import requested_changes
+        self._tools_staff('view_product','view_sourceproduct')
+        self.rows[0]['price']=1000
+        self.fetch()
+        self.rows.append(dict(self.rows[0],external_id='new',name='New <plan>',price=400))
+        self.rows[0]['price']=1200
+        batch=self.fetch()['review_batch']
+        events=SourceChange.objects.filter(batch_id=batch)
+        self.assertEqual(set(events.values_list('kind','before','after')),{('added',None,400),('price',1000,1200)})
+        new=events.get(kind='added')
+        self.assertContains(self.client.get(f'/admin/prices/reviews/{batch}/'),'New &lt;plan&gt;')
+        self.assertIn('New &lt;plan&gt;',requested_changes(71,f'cd:{batch}:1:{new.pk}')['text'])
+        self.assertFalse(SourceProduct.objects.filter(external_id='new').exists())
+        self.rows=[dict(self.rows[0],price=1250,available=False)]
+        with patch('portal.price_sync.fetch_catalogue',return_value=self.rows):
+            sync_source('premstore',link_ids=[self.link.pk])
+        baseline=SupplierCatalogSnapshot.objects.get(pk='premstore').entries
+        with patch('portal.price_sync.fetch_catalogue',side_effect=SupplierError('offline')):
+            with self.assertRaises(SupplierError):sync_source('premstore')
+        self.assertEqual(baseline,SupplierCatalogSnapshot.objects.get(pk='premstore').entries)
+        b=PriceReviewBatch.objects.get(pk=self.fetch()['review_batch'])
+        removed=b.changes.get(kind='removed');self.assertEqual((removed.external_id,removed.before,removed.after),('new',400,None))
+        e=b.changes.get(kind='price');self.assertEqual((e.before,e.after,e.was_available,e.available),(1200,1250,True,False))
+        self.assertFalse(PriceReviewBatch.objects.get(pk=self.fetch()['review_batch']).changes.exists())
+        self.product.refresh_from_db();self.assertEqual(self.product.price,1000)
+
+    def test_quiet_scheduled_scan_keeps_existing_pending_message_actionable(self):
+        from .models import OperationNotice
+        from .price_sync import apply_proposal
+        self.fetch();self.link.refresh_from_db();observed=self.link.observed_at
+        SourceSyncSettings.objects.filter(pk=self.config.pk).update(enabled=True,last_attempt=timezone.now()-timedelta(days=1))
+        with patch('portal.price_sync.fetch_catalogue',return_value=self.rows):
+            result=sync_source('premstore',due_only=True)
+        self.assertTrue(result['unchanged_catalog']);self.assertEqual(OperationNotice.objects.filter(topic='price_review').count(),1)
+        self.assertTrue(apply_proposal(self.link.pk,expected_observed_at=observed))
+
     def test_legacy_automatic_setting_cannot_write_a_price(self):
         self.config.enabled=True
         self.config.require_approval=False
@@ -157,6 +196,7 @@ class PriceSyncTests(TransactionTestCase):
         item=batch.items.get(link=self.link);self.assertEqual((item.previous,item.observed,item.base),(1000,1100,1000))
         filename,content,mime=email_sheet(batch.pk)
         self.assertEqual(mime,'text/csv');self.assertEqual(len(content.splitlines()),16);self.assertIn('1000,1100',content)
+        self.assertIn('تغییر منبع',content)
         self.assertEqual(len(self.client.get(url).context['items']),12);self.assertEqual(len(self.client.get(url,{'page':2}).context['items']),3)
         self.client.post(url,{'decision':'one','item':item.pk,'markup':'۲۵'})
         self.product.refresh_from_db();self.assertEqual((self.product.price,self.product.product_profit_percent),(1100,25))

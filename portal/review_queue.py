@@ -88,15 +88,26 @@ def toman_input(value):
 
 
 def email_sheet(pk):
+    from .models import SourceChange
     data=io.StringIO();w=csv.writer(data)
-    w.writerow(['محصول','منبع','تعداد مبنا','قیمت قبلی منبع','قیمت جدید منبع','فروش هنگام بررسی','فروش پیشنهادی پیش از مالیات','وضعیت','لینک صفحهٔ منبع','مبنای قبلی منبع','مبنای فروش هنگام بررسی','تعداد اعلام‌شدهٔ منبع'])
+    w.writerow(['محصول','منبع','تعداد مبنا','قیمت قبلی منبع','قیمت جدید منبع','فروش هنگام بررسی','فروش پیشنهادی پیش از مالیات','وضعیت','لینک صفحهٔ منبع','مبنای قبلی منبع','مبنای فروش هنگام بررسی','تعداد اعلام‌شدهٔ منبع',
+                'تغییر منبع','شناسهٔ منبع','قیمت در فهرست کامل قبلی','قیمت در فهرست کامل تازه','مبنای فهرست قبلی','مبنای فهرست تازه','موجودی قبلی منبع','موجودی تازهٔ منبع'])
     rows=PriceReviewItem.objects.filter(batch_id=int(pk),batch__ready=True).select_related('link')
-    if not rows.exists():return None
+    events=list(SourceChange.objects.filter(batch_id=int(pk),batch__ready=True));linked={e.item_id:e for e in events if e.item_id}
+    if not rows.exists() and not events:return None
+    def text(v):return "'"+v if v.lstrip().startswith(('=','+','-','@')) else v
+    def delta(e):
+        if not e:return ['']*8
+        availability={True:'موجود',False:'ناموجود',None:''}
+        return [e.get_kind_display(),text(e.external_id),e.before,e.after,e.old_units,e.new_units,
+                availability[e.was_available],availability[e.available]]
     for i in rows.iterator():
         display_row(i);label=' '.join(i.label.split())
-        if label.startswith(('=','+','-','@')):label="'"+label
-        w.writerow([label,i.source_label,i.units,i.previous,i.observed,i.sale_before,i.sale_after,i.current_label,i.source_page,
-                    i.previous_units or i.units,i.before_units,i.feed_units or i.units])
+        w.writerow([text(label),i.source_label,i.units,i.previous,i.observed,i.sale_before,i.sale_after,i.current_label,i.source_page,
+                    i.previous_units or i.units,i.before_units,i.feed_units or i.units,*delta(linked.get(i.pk))])
+    for e in events:
+        if not e.item_id:w.writerow([text(e.label),NAMES.get(e.source,e.source),e.new_units,e.before,e.after,None,None,
+                                     e.get_kind_display(),e.page_url,e.old_units,None,e.new_units,*delta(e)])
     return (f'prices-{int(pk)}.csv','\ufeff'+data.getvalue(),'text/csv')
 
 
@@ -195,17 +206,28 @@ def report(request,site,pk):
         elif item and not n:messages.info(request,'قیمت تازه‌ای ثبت نشد. وضعیت ردیف و قیمت فعلی محصول را ببینید.')
         else:messages.info(request,f'{fa_number(n)} تأیید شد · {fa_number(s)} قدیمی یا متعارض بود.')
         return redirect(request.get_full_path()+(f'#item-{item.pk}' if item else ''))
-    mode=request.GET.get('show','all');rows=batch.items.all()
+    from .catalog_changes import overview
+    mode=request.GET.get('show','events' if batch.catalog_sources else 'all');rows=batch.items.all()
+    events=None
     if mode=='pending':rows=live_pending(batch)
+    elif mode in ('events','changed') and batch.catalog_sources:
+        mode='events';events=batch.changes.select_related('item__link')
     elif mode=='changed':
         from django.db.models import Q
         rows=rows.filter(~Q(observed=F('previous'))|Q(previous_units__isnull=False,units__isnull=False)&~Q(units=F('previous_units')))
     else:mode='all'
     if focus:=request.GET.get('item'):
         if not re.fullmatch('[1-9][0-9]{0,17}',focus):raise PermissionDenied
-        rows=batch.items.filter(pk=int(focus));mode='item'
-    page=Paginator(rows.select_related('link'),12).get_page(request.GET.get('page'))
-    items=[display_row(i) for i in page]
+        rows=batch.items.filter(pk=int(focus));mode='item';events=None
+    page=Paginator(events if events is not None else rows.select_related('link'),12).get_page(request.GET.get('page'))
+    unlinked=[]
+    if events is not None:
+        items=[]
+        for event in page:
+            if event.item_id:
+                i=display_row(event.item);i.event=event;items.append(i)
+            else:unlinked.append(event)
+    else:items=[display_row(i) for i in page]
     products=site.get_model_admin(Product).get_queryset(request).in_bulk([i.product_id for i in items])
     for i in items:
         p=products.get(i.product_id)
@@ -214,6 +236,7 @@ def report(request,site,pk):
         i.live_sale=current_pack(p);i.live_units=p.price_per if p else None
     return render(request,'admin/portal/price_report.html',{**site.each_context(request),'title':'مقایسهٔ قیمت منابع','batch':batch,
         'pending':pending,'page':page,'items':items,'show':mode,'can_edit':write,
+        'summary':overview(batch) if batch.catalog_sources else '','unlinked':unlinked,
         'in_archive':PriceReviewBatch.objects.filter(ready=True,pk__gt=pk).exists()})
 
 

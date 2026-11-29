@@ -37,6 +37,18 @@ def catalog_pack(product_id,units,user_id,proof=None):
     finally:close_old_connections()
 
 
+def catalog_edit(pk,field,uid,**kwargs):
+    from portal.merchant_catalog import merchant_edit
+    try:return merchant_edit(pk,field,telegram_id=uid,**kwargs)
+    finally:close_old_connections()
+
+
+def catalog_changes_view(user,raw):
+    from portal.telegram_reviews import requested_changes
+    try:return requested_changes(user,raw)
+    finally:close_old_connections()
+
+
 def notice_recipients(topic):
     """Call off the event loop. A settings failure must not disclose a muted message."""
     import logging
@@ -66,7 +78,7 @@ async def admin_action(actor_id,action,ref=None):
 
 def product_pricing(product_id):
     try:
-        product = bot_products().select_related('tax_policy','sale_override').filter(pk=product_id).first()
+        product = bot_products().select_related('tax_policy','sale_override','inventory').filter(pk=product_id).first()
         if product is None:
             raise BusinessError('محصول در تلگرام در دسترس نیست.')
         pricing = pricing_for(product)

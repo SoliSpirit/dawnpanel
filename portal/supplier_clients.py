@@ -120,6 +120,7 @@ def fetch_catalogue(source, *, deadline=None, dena_service_id=None):
         # Read every page even for one ID so duplicate matches cannot be accepted.
         parser = DenaTable(dena_service_id)
         page = 1
+        expected_total=None
         while page <= 10:
             response = read_json(DENA_CATALOGUE_URL,
                                  data={'action': 'kando_get_categories', 'page': page}, deadline=deadline)
@@ -132,14 +133,17 @@ def fetch_catalogue(source, *, deadline=None, dena_service_id=None):
                 body = data['html']
             except (KeyError,TypeError,ValueError):
                 raise SupplierError('ساختار فهرست دناپنل تغییر کرده است.') from None
-            if not isinstance(body,str) or current != page or not page <= total <= 10:
+            if not isinstance(body,str) or current != page or not page <= total <= 10 or expected_total not in (None,total):
                 raise SupplierError('صفحه‌بندی دناپنل معتبر نیست.')
+            expected_total=total;prior_count=len(parser.rows)
             try:
                 parser.feed(body)
             except (AssertionError, ValueError) as exc:
                 if isinstance(exc, SupplierError):
                     raise
                 raise SupplierError('جدول سرویس‌های دناپنل قابل خواندن نیست.') from None
+            if dena_service_id is None and len(parser.rows)==prior_count:
+                raise SupplierError('یکی از صفحه‌های فهرست دناپنل خالی است.')
             if page == total:
                 break
             page += 1

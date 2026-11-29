@@ -1,4 +1,5 @@
-from telegram import Update, ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardButton, InlineKeyboardMarkup, CopyTextButton, LabeledPrice
+from telegram import Update, ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardButton, InlineKeyboardMarkup, CopyTextButton, LabeledPrice, WebAppInfo
+from urllib.parse import urlencode
 from telegram.helpers import escape
 from telegram.error import BadRequest, TelegramError
 from telegram.request import HTTPXRequest
@@ -1658,8 +1659,10 @@ def get_category_products(category_id):
             INNER JOIN categories c ON c.id = p.category_id
             WHERE p.category_id = %s
               AND p.is_active = 1
-              AND p.show_on_telegram = 1
-              AND c.is_active = 1
+               AND p.show_on_telegram = 1
+               AND c.is_active = 1
+               AND NOT EXISTS (SELECT 1 FROM portal_productinventory s WHERE s.product_id=p.id AND s.remaining<p.min_order)
+               AND NOT EXISTS (SELECT 1 FROM portal_sourceproduct s WHERE s.product_id=p.id AND s.sync_enabled=1 AND s.available=0)
             ORDER BY p.price ASC, p.id ASC
         """, (int(category_id),))
         rows = cursor.fetchall() or []
@@ -2595,6 +2598,7 @@ def delete_product(product_id):
             connection.rollback()
             return False
         cursor.execute("DELETE FROM portal_productsaleoverride WHERE product_id=%s",(int(product_id),))
+        cursor.execute("DELETE FROM portal_productinventory WHERE product_id=%s",(int(product_id),))
         connection.commit()
         return True
     except Error as e:
@@ -3060,6 +3064,8 @@ def get_direct_message_input_keyboard(recipient_selected=False):
 
 def get_admin_panel_keyboard():
     keyboard = [
+        [InlineKeyboardButton("مدیریت کامل سایت در تلگرام",callback_data="apanel_workspace"),
+         InlineKeyboardButton("تغییرات منابع",callback_data="cd:0:1:0")],
         [InlineKeyboardButton("📊 آمار کلی", callback_data="apanel_stats"),
          InlineKeyboardButton("👥 مدیریت کاربران", callback_data="apanel_users_menu")],
         [InlineKeyboardButton("⚙️ تنظیمات", callback_data="apanel_settings")],
@@ -3852,8 +3858,11 @@ def get_product_currency_keyboard(product_id):
     return InlineKeyboardMarkup(rows)
 
 def get_product_detail_admin_keyboard(product_id):
-    conn=get_db_connection();cur=conn.cursor();cur.execute('SELECT show_on_website,show_on_telegram,platform FROM products WHERE id=%s',(product_id,));web,tg,platform=cur.fetchone();cur.close();conn.close()
+    conn=get_db_connection();cur=conn.cursor();cur.execute('SELECT p.show_on_website,p.show_on_telegram,p.platform,s.remaining FROM products p LEFT JOIN portal_productinventory s ON s.product_id=p.id WHERE p.id=%s',(product_id,));web,tg,platform,remaining=cur.fetchone();cur.close();conn.close()
+    stock='نامحدود' if remaining is None else f'{remaining:,}'
     return InlineKeyboardMarkup([
+        [InlineKeyboardButton('قیمت فروش ثابت',callback_data=f'aeditprod_sale_{product_id}'),
+         InlineKeyboardButton('موجودی: '+stock,callback_data=f'aeditprod_stock_{product_id}')],
         [InlineKeyboardButton(('✅' if web else '❌')+' سایت',callback_data=f'achannel_web_{product_id}'),InlineKeyboardButton(('✅' if tg else '❌')+' تلگرام',callback_data=f'achannel_tg_{product_id}')],
         [InlineKeyboardButton('روبیکا',callback_data=f'achannel_rubika_{product_id}'),InlineKeyboardButton('ایتا',callback_data=f'achannel_eitaa_{product_id}'),InlineKeyboardButton('بله',callback_data=f'achannel_bale_{product_id}')],
         [InlineKeyboardButton('اشتراک هوش مصنوعی',callback_data=f'achannel_ai_{product_id}'),InlineKeyboardButton('محصول تلگرام',callback_data=f'achannel_telegram_{product_id}')],
@@ -7128,6 +7137,39 @@ async def handle_admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if data == "noop":
         return
 
+    if data=='apanel_workspace':
+        chat=update.effective_chat
+        if not chat or chat.type!='private' or chat.id!=update.effective_user.id:
+            await query.message.reply_text('در گفتگوی خصوصی ربات /panel را بزنید.');return
+        groups=[
+            [('داشبورد و همهٔ امکانات','/admin/')],
+            [('محصولات و موجودی','/admin/portal/product/'),('گزارش تغییرات منبع','/admin/prices/reviews/')],
+            [('سفارش‌ها و درخواست‌ها','/admin/support/requests/'),('گزارش مالی','/admin/finance/')],
+            [('چت مشتریان','/admin/support/chat/'),('تنظیمات اعلان‌ها','/admin/portal/noticepreference/')],
+        ]
+        def launch(path):return 'https://dawnpanel.ir/login/?'+urlencode({'next':path})
+        keys=[[InlineKeyboardButton(label,web_app=WebAppInfo(launch(path))) for label,path in row] for row in groups]
+        keys.extend([[InlineKeyboardButton('باز کردن در مرورگر',url=launch('/admin/'))],
+                     [InlineKeyboardButton('بازگشت به پنل ربات',callback_data='apanel_main')]])
+        await query.edit_message_text('پنل کامل مدیریت دان‌پنل\nبخش دلخواه را باز کنید. برای ورود، از شمارهٔ حساب مدیر سایت استفاده کنید. اختیارات همان حساب اعمال می‌شود.',
+                                      reply_markup=InlineKeyboardMarkup(keys))
+        return
+
+    if re.fullmatch(r'aeditprod_(sale|stock)_[1-9][0-9]{0,15}',data):
+        uid=update.effective_user.id;chat=update.effective_chat
+        if not chat or chat.type!='private' or chat.id!=uid:return
+        _,field,raw=data.split('_');pk=int(raw)
+        try:d=await asyncio.to_thread(integration.catalog_edit,pk,field,uid)
+        except integration.BusinessError as exc:
+            await query.message.reply_text(str(exc));return
+        context.user_data.pop('merchant_confirm',None)
+        context.user_data.update(edit_product_id=pk,edit_field=field,admin_state='edit_product_value')
+        count='نامحدود' if d['stock'] is None else f"{d['stock']:,} عدد"
+        prompt=(f"موجودی فعلی: {count}.\nتعداد جدید را بنویسید؛ صفر یعنی ناموجود. برای برداشتن سقف بنویسید «نامحدود»."
+                if field=='stock' else f"فروش فعلی هر {d['units']:,} عدد: {d['sale']:,} تومان پیش از مالیات.\nمبلغ فروش ثابت جدید را به تومان بنویسید.")
+        await query.message.reply_text(d['name']+'\n'+prompt+'\nبرای لغو /cancel را بزنید.')
+        return ADMIN_EDIT_PRODUCT_VALUE
+
     if data.startswith("apanel_sms_requests_"):
         stats=get_sms_verification_dashboard_stats()
         text=(
@@ -8553,9 +8595,8 @@ async def handle_admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE)
             f"تعداد: <b>{len(products):,}</b>\n\n"
         )
         if products:
-            for p in products:
-                status = "🟢 فعال" if int(p[9] or 0) == 1 else "🔴 غیرفعال"
-                message += f"• {html.escape(str(p[2]))} — {format_amount(p[4])} تومان — {status}\n"
+            page=max(1,min(page,(len(products)+9)//10))
+            message+=f"صفحهٔ {page} · محصول را برای ویرایش قیمت، موجودی یا مشخصات انتخاب کنید."
         else:
             message += "❌ محصولی در این دسته وجود ندارد."
 
@@ -9714,6 +9755,20 @@ async def handle_admin_edit_product_value(update: Update, context: ContextTypes.
     field = context.user_data.get('edit_field')
 
     if not product_id or not field:
+        return ConversationHandler.END
+
+    if field in ('sale','stock'):
+        uid=update.effective_user.id;chat=update.effective_chat
+        if not chat or chat.type!='private' or chat.id!=uid or uid not in ADMIN_IDS:return ConversationHandler.END
+        try:d=await asyncio.to_thread(integration.catalog_edit,product_id,field,uid,raw=text_value)
+        except integration.BusinessError as exc:
+            await update.message.reply_text(str(exc));return ADMIN_EDIT_PRODUCT_VALUE
+        nonce=secrets.token_hex(8);units=f"تومان برای هر {d['units']:,} عدد، پیش از مالیات" if field=='sale' else 'واحد قابل سفارش'
+        sent=await update.message.reply_text(f"{d['name']}\nقبلی: {d['old_label']} · جدید: {d['new_label']}\n{units}",
+             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('ثبت تغییر',callback_data='mc:'+nonce),
+                                                 InlineKeyboardButton('انصراف',callback_data='mx:'+nonce)]]))
+        context.user_data['merchant_confirm']=(nonce,sent.message_id,product_id,field,d['ticket'])
+        for k in ('admin_state','edit_product_id','edit_field'):context.user_data.pop(k,None)
         return ConversationHandler.END
 
     if field=='price_per':
@@ -11914,6 +11969,35 @@ async def publication_callback(update: Update,context: ContextTypes.DEFAULT_TYPE
 
 _busy_price_messages=set()
 
+async def merchant_confirm_callback(update,context):
+    q=update.callback_query;chat=update.effective_chat;uid=update.effective_user.id
+    state=context.user_data.get('merchant_confirm')
+    if not (uid in ADMIN_IDS and chat and chat.type=='private' and uid==chat.id and q.message and state and
+            q.data[3:]==state[0] and q.message.message_id==state[1]):
+        await q.answer('پیش‌نمایش معتبر نیست؛ دوباره محصول را انتخاب کنید.',show_alert=True);return
+    _,_,pk,field,ticket=context.user_data.pop('merchant_confirm')
+    await q.answer()
+    text='ویرایش لغو شد.'
+    if q.data.startswith('mc:'):
+        try:
+            d=await asyncio.to_thread(integration.catalog_edit,pk,field,uid,ticket=ticket)
+            text=f"{d['name']}\n{'قیمت فروش ثابت' if field=='sale' else 'موجودی قابل فروش'}: {d['new_label']}"+(' تومان' if field=='sale' else '')
+        except integration.BusinessError as exc:text=str(exc)
+    await q.edit_message_text(text,reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('مشخصات محصول',callback_data=f'aproductdetail_{pk}')]]))
+
+async def catalog_changes_callback(update,context):
+    q=update.callback_query;uid=update.effective_user.id;chat=update.effective_chat
+    if not (uid in ADMIN_IDS and chat and chat.type=='private' and chat.id==uid and q.message):
+        await q.answer('فقط در گفتگوی خصوصی مدیر.',show_alert=True);return
+    await q.answer()
+    try:payload=await asyncio.to_thread(integration.catalog_changes_view,uid,q.data)
+    except Exception:
+        await q.message.reply_text('این گزارش در دسترس نیست. از پنل، فهرست گزارش‌ها را دوباره باز کنید.');return
+    kb=InlineKeyboardMarkup([[InlineKeyboardButton(**b) for b in row] for row in payload['reply_markup']['inline_keyboard']])
+    try:await q.edit_message_text(payload['text'],reply_markup=kb,parse_mode='HTML')
+    except BadRequest as exc:
+        if 'not modified' not in str(exc).lower():raise
+
 async def catalog_pack_callback(update,context):
     q=update.callback_query;chat=update.effective_chat;uid=update.effective_user.id
     match=re.fullmatch(r'pc:([1-9][0-9]{0,15}):([1-9][0-9]{0,8}):([0-9a-f]{20})',q.data or '')
@@ -11972,6 +12056,8 @@ def main():
     app.add_handler(TypeHandler(Update, track_user_activity), group=-1)
     app.add_handler(CallbackQueryHandler(price_review_callback,pattern=r'^pr:',block=False))
     app.add_handler(CallbackQueryHandler(catalog_pack_callback,pattern=r'^pc:'))
+    app.add_handler(CallbackQueryHandler(merchant_confirm_callback,pattern=r'^m[cx]:[0-9a-f]{16}$'))
+    app.add_handler(CallbackQueryHandler(catalog_changes_callback,pattern=r'^cd:'))
     app.add_handler(CommandHandler('backup_id',backup_group_id))
     # TypeHandler بالا همه Updateها را پوشش می‌دهد؛ بنابراین پیام‌های معمولی، /start،
     # Reply Keyboard و Inline/Callback همگی last_activity_at را به‌روزرسانی می‌کنند.

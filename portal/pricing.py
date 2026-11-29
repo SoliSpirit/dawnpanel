@@ -53,6 +53,7 @@ class Pricing:
     max_order: int | None
     tax_bps: int
     base_pack: Decimal | None = None  # exact checkout conversion, before markup; reference, not an invoice
+    stock: int | None = None
 
     def amounts(self, quantity):
         return Quote(ceil_div(self.pack * quantity, self.price_per), self.tax_bps)
@@ -61,6 +62,8 @@ class Pricing:
         if (not isinstance(quantity, int) or quantity < max(1, self.min_order)
                 or quantity > min(self.max_order or MAX_QUANTITY, MAX_QUANTITY)):
             raise BusinessError('تعداد خارج از محدوده مجاز است.')
+        if self.stock is not None and quantity>self.stock:
+            raise BusinessError('موجودی محصول برای این تعداد کافی نیست.')
         quote = self.amounts(quantity)
         if not 0 < quote.total <= MAX_TOTAL:
             raise BusinessError('مبلغ سفارش نامعتبر است.')
@@ -70,7 +73,7 @@ class Pricing:
         # Exact inverse of the two order-level ceilings (not balance/unit_price).
         before_tax = min(balance, MAX_TOTAL) * 10_000 // (10_000 + self.tax_bps)
         quantity = min(before_tax * self.price_per // self.pack,
-                       self.max_order or MAX_QUANTITY, MAX_QUANTITY)
+                        self.max_order or MAX_QUANTITY, MAX_QUANTITY,self.stock if self.stock is not None else MAX_QUANTITY)
         return quantity if quantity >= self.min_order else 0
 
 
@@ -94,4 +97,6 @@ def pricing_for(product):
     bps = int(product.tax_percent * 100)
     if pack <= 0 or not 0 <= bps <= 10_000:
         raise BusinessError('قیمت یا مالیات محصول نیاز به بررسی دارد.')
-    return Pricing(pack, product.price_per, product.min_order, product.max_order, bps,amount)
+    inventory=getattr(product,'inventory',None)
+    return Pricing(pack, product.price_per, product.min_order, product.max_order, bps,amount,
+                   inventory.remaining if inventory is not None else None)

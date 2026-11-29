@@ -1,0 +1,1 @@
+{% load ui %}<p>در فهرست منبع: {% if e.before != None %}قبلاً {{ e.before|fa_number }} تومان برای {{ e.old_units|fa_number }} عدد؛ {% endif %}{% if e.after != None %}اکنون <strong>{{ e.after|fa_number }} تومان برای {{ e.new_units|fa_number }} عدد</strong> · {% if e.available %}موجود{% else %}ناموجود{% endif %}{% else %}دیگر در فهرست نیست.{% endif %}</p>

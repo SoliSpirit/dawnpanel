@@ -59,7 +59,7 @@ def pack_change(pk,choice=None,*,proof=None,request=None,site=None,telegram_id=N
     if auto and not feed:raise BusinessError('تعداد اعلام‌شدهٔ منبع مشخص نیست.')
     units=feed if auto else pack_input(choice)
     override=units if link and not auto else None
-    after=replace(pricing,price_per=units).quote(p.min_order).total
+    after=replace(pricing,price_per=units,stock=None).quote(p.min_order).total
     state=[actor,p.pk,price_signature(p),p.min_order,p.max_order,pricing.pack,pricing.tax_bps,
            [link.pk,link.source,link.external_id,feed,link.pack_override,link.last_price,str(link.observed_at),
             link.review_status,link.proposed_price] if link else None,units,override]

@@ -159,6 +159,8 @@ def product(request,pk,slug=None):
     pricing=quote=None
     try:
         pricing=pricing_for(p)
+        if pricing.stock is not None:
+            form.fields['quantity'].widget.attrs['max']=min(p.max_order or 100000000,pricing.stock)
         quote=pricing.quote(p.min_order)
         if restored:
             quote=pricing.quote(initial['quantity'])
@@ -185,6 +187,7 @@ def product(request,pk,slug=None):
     response=render(request,'product.html',{'product':p,'family':family,
         'related':[f for f in items if family and f.section==family.section and f is not family][:4],
         'form':form,'pricing':pricing,'quote':quote,'display_total':quote.total if quote else None,'restored':restored,
+        'sold_out':pricing is not None and pricing.stock is not None and pricing.stock<p.min_order,
         'title':p.name+' | دان‌پنل','description':p.seo_description or (p.name+'؛ مشاهده قیمت، شرایط سفارش و پشتیبانی در دان پنل.')[:160]})
     if restored or request.method=='POST': response['Cache-Control']='private, no-store'
     return response

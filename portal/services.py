@@ -141,6 +141,10 @@ def _charge_order(wallet, product, quantity, target, quoted_total, quoted_breakd
     order=Order.objects.create(tracking_code='DWN-'+secrets.token_hex(8).upper(),user=wallet,
         product_id=product.pk,product_name=product.name,target_link=target,quantity=quantity,
         unit_price=ceil_div(pricing.pack,pricing.price_per),total_price=quote.total)
+    if pricing.stock is not None:
+        if not ProductInventory.objects.filter(product_id=product.pk,remaining__gte=quantity).update(remaining=F('remaining')-quantity):
+            raise BusinessError('موجودی محصول برای این تعداد کافی نیست.')
+        OrderInventoryDebit.objects.create(order=order,product_id=product.pk,quantity=quantity)
     OrderAmounts.objects.create(order=order,subtotal=quote.subtotal,tax_percent=quote.tax_percent,tax_amount=quote.tax_amount)
     from .finance import snapshot_cost
     snapshot_cost(order,product,pricing)
@@ -171,6 +175,9 @@ def change_order(actor,order_id,status,note,*,telegram_admin_id=None):
         wallet=LegacyUser.objects.select_for_update().get(pk=order.user_id)
         wallet.balance+=order.total_price;wallet.save(update_fields=['balance'])
         Ledger.objects.create(user=wallet,amount=order.total_price,type='refund',description=f'بازگشت سفارش {order.tracking_code}')
+        debit=OrderInventoryDebit.objects.filter(order_id=order.pk).first()
+        if debit and Product.objects.select_for_update().filter(pk=debit.product_id).exists():
+            ProductInventory.objects.filter(product_id=debit.product_id).update(remaining=F('remaining')+debit.quantity)
         order.cancel_reason=note
     elif status=='completed':
         order.completed_at=timezone.now();order.completion_message=note

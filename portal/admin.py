@@ -262,7 +262,7 @@ class SourceSyncSettingsAdmin(StateListMixin,AuditedAdmin):
             except Exception:
                 self.message_user(request,f'{config}: دریافت ناموفق بود؛ وضعیت منبع را بررسی کنید.',level=messages.ERROR)
         finish_batch(batch)
-        if batch.items.exists():return redirect('admin:price_review',batch.pk)
+        if PriceReviewBatch.objects.filter(pk=batch.pk,ready=True).exists():return redirect('admin:price_review',batch.pk)
 
 
 @admin.register(SourceProduct)

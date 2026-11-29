@@ -21,7 +21,8 @@
     <div class="purchase-price" aria-live="polite"><strong data-order-estimate data-pack="{{ pricing.pack|stringformat:'d' }}" data-unit="{{ pricing.price_per|stringformat:'d' }}" data-tax-bps="{{ quote.tax_bps|stringformat:'d' }}">{{ display_total|number }}</strong><span>تومان</span></div>
     {% if quote.tax_bps %}<dl class="purchase-breakdown"><dt>مبلغ پیش از مالیات</dt><dd><span data-subtotal>{{ quote.subtotal|number }}</span> تومان</dd><dt>مالیات ({{ quote.tax_percent|floatformat:"-2" }}٪)</dt><dd><span data-tax-amount>{{ quote.tax_amount|number }}</span> تومان</dd></dl>{% endif %}
     {% if product.min_order != product.max_order %}<p class="purchase-rate">{{ pricing.pack|number }} تومان به‌ازای {{ product.price_per|number }} عدد{% if quote.tax_bps %}، پیش از مالیات{% endif %}</p>{% endif %}
-  {% else %}<p class="order-restored">قیمت نیازمند بررسی پشتیبانی است.</p>{% endif %}
+  {% else %}<p class="order-restored">{% if sold_out %}این محصول فعلاً ناموجود است.{% else %}قیمت نیازمند بررسی پشتیبانی است.{% endif %}</p>{% endif %}
+  {% if pricing.stock != None and not sold_out %}<p>موجودی قابل سفارش: {{ pricing.stock|number }} عدد</p>{% endif %}
   <form method="post" action="{{ product.get_absolute_url }}">{% csrf_token %}{{ form.as_p }}<label class="check"><input type="checkbox" required><span>قوانین سفارش را مطالعه کرده‌ام.</span></label><a class="purchase-support" href="/terms/">مشاهده قوانین سفارش</a><button class="button full" type="submit"{% if display_total == None %} disabled{% endif %}>{% if user.is_authenticated %}بررسی سفارش و ادامه{% else %}ورود و ادامه سفارش{% endif %} ←</button></form>
   <p class="purchase-note">مبلغ نهایی قبل از برداشت از کیف پول نمایش داده می‌شود. رمز یا کد ورود ارسال نکن.</p><a class="purchase-support" href="/contact/">سوالی داری؟ از پشتیبانی بپرس ←</a>
 </aside>

@@ -1,5 +1,22 @@
 # Supplier catalogue and price controls
 
+Full successful scans keep a per-source inventory of stable external IDs, including
+unmapped ones. The report opens on supplier price/unit changes, arrivals, removals
+and stock transitions. Its first scan uses known mappings for comparison and labels
+previously unknown entries as discoveries. A missing ID is not an out-of-stock
+quote. Targeted checks and failed fetches do not replace the full-feed snapshot.
+Catalog changes do not create, delete or reprice merchant products. The complete
+monitored comparison and existing approval controls remain available separately.
+
+In the private bot `/panel`, **تغییرات منابع** browses report history natively.
+**مدیریت محصولات → لیست محصولات** exposes fixed pre-tax prices and
+local **موجودی قابل فروش** alongside the existing controls. Inventory is in order
+units, shared between both checkouts: unlimited by default, zero to sell out.
+Limited orders reserve on debit; cancellation returns a tracked deduction once.
+Admin product pages use the same price/inventory controls. **مدیریت کامل سایت در
+تلگرام** opens the existing staff dashboard as a Telegram Web App using the web
+session/OTP and existing staff permissions.
+
 ## Product photos and Telegram visibility
 
 The website uses full-width, wordless product illustrations. Local 480w and

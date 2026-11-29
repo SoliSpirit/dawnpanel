@@ -549,6 +549,7 @@ class PriceReviewBatch(models.Model):
     created_at=models.DateTimeField(auto_now_add=True,db_index=True)
     kind=models.CharField(max_length=12)
     ready=models.BooleanField(default=False)
+    catalog_sources=models.JSONField(default=dict,null=True,editable=False)
     class Meta:
         default_permissions=()
 
@@ -579,3 +580,49 @@ class PriceReviewItem(models.Model):
         ordering=['rank','source','label','pk']
         constraints=[models.UniqueConstraint(fields=['batch','link'],name='review_once_per_link')]
         indexes=[models.Index(fields=['batch','rank'],name='review_batch_rank')]
+
+
+class SupplierCatalogSnapshot(models.Model):
+    """Last complete validated public feed, including items with no DawnPanel SKU."""
+    source=models.CharField(max_length=30,primary_key=True)
+    entries=models.JSONField(default=dict)
+    class Meta:
+        default_permissions=()
+
+
+class SourceChange(models.Model):
+    KINDS=[('price','تغییر قیمت'),('added','اضافه به منبع'),('removed','حذف از منبع'),
+           ('availability','تغییر موجودی منبع'),('discovered','تازه شناسایی‌شده')]
+    batch=models.ForeignKey(PriceReviewBatch,on_delete=models.CASCADE,related_name='changes')
+    item=models.ForeignKey(PriceReviewItem,on_delete=models.SET_NULL,null=True)
+    source=models.CharField(max_length=30)
+    external_id=models.CharField(max_length=80)
+    kind=models.CharField(max_length=16,choices=KINDS)
+    label=models.CharField(max_length=500)
+    before=models.PositiveBigIntegerField(null=True)
+    after=models.PositiveBigIntegerField(null=True)
+    old_units=models.PositiveIntegerField(null=True)
+    new_units=models.PositiveIntegerField(null=True)
+    was_available=models.BooleanField(null=True)
+    available=models.BooleanField(null=True)
+    page_url=models.URLField(max_length=2000,blank=True)
+    class Meta:
+        default_permissions=()
+        ordering=['source','label','pk']
+        constraints=[models.UniqueConstraint(fields=['batch','source','external_id'],name='one_catalog_delta_per_id')]
+
+
+class ProductInventory(models.Model):
+    """No sidecar means unlimited, like the original shop; units are order quantities."""
+    product=models.OneToOneField(Product,primary_key=True,on_delete=models.CASCADE,db_constraint=False,related_name='inventory')
+    remaining=models.PositiveBigIntegerField()
+    class Meta:
+        default_permissions=()
+
+
+class OrderInventoryDebit(models.Model):
+    order=models.OneToOneField(Order,primary_key=True,on_delete=models.CASCADE,db_constraint=False)
+    product_id=models.PositiveBigIntegerField()
+    quantity=models.PositiveIntegerField()
+    class Meta:
+        default_permissions=()

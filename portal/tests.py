@@ -45,6 +45,27 @@ class SecurityAndCommerceTests(TransactionTestCase):
         self.product.product_profit_percent=Decimal('7.5')
         self.assertEqual(price_for(self.product,11)[0],119)
 
+    @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71]}})
+    def test_merchant_inventory_and_price_are_shared_and_stale_recounts_cannot_overwrite_sales(self):
+        from .merchant_catalog import merchant_edit
+        from django.core.exceptions import PermissionDenied
+        def edit(field,raw):
+            ticket=merchant_edit(self.product.pk,field,raw=raw,telegram_id=71)['ticket']
+            return merchant_edit(self.product.pk,field,ticket=ticket,telegram_id=71)
+        with self.assertRaises(PermissionDenied):merchant_edit(self.product.pk,'stock',raw='0',telegram_id=55)
+        edit('sale','۱٬۲۰۰');edit('stock','۲۰')
+        ticket=merchant_edit(self.product.pk,'stock',raw='0',telegram_id=71)['ticket']
+        o=place_order(self.account,self.product.pk,10,'test',uuid.uuid4(),120)
+        with self.assertRaises(BusinessError):merchant_edit(self.product.pk,'stock',ticket=ticket,telegram_id=71)
+        with self.assertRaises(BusinessError):place_bot_order(self.otherwallet.pk,self.product.pk,11,'test',132)
+        b,_=place_bot_order(self.otherwallet.pk,self.product.pk,10,'test',120)
+        self.assertEqual(ProductInventory.objects.get(product=self.product).remaining,0)
+        change_order(None,o.pk,'cancelled','test')
+        with self.assertRaises(BusinessError):change_order(None,o.pk,'cancelled','test')
+        self.assertEqual(ProductInventory.objects.get(product=self.product).remaining,10)
+        self.assertEqual(OrderInventoryDebit.objects.filter(order_id=b).get().quantity,10)
+        edit('stock','نامحدود');self.assertFalse(ProductInventory.objects.filter(product=self.product).exists())
+
     def test_manual_sale_is_shared_by_both_wallet_checkouts_without_double_markup(self):
         self.product.product_profit_percent=40;self.product.save()
         ProductSaleOverride.objects.create(product=self.product,amount=1231,units=100)
@@ -1277,6 +1298,14 @@ class MariaDBConcurrencyTests(TransactionTestCase):
         results=self.race(lambda i:place_order(self.account,self.product.pk,1,'',uuid.uuid4(),1000))
         self.wallet.refresh_from_db();self.assertEqual(self.wallet.balance,500)
         self.assertEqual(Order.objects.count(),1);self.assertEqual(results.count('denied'),1)
+
+    def test_last_inventory_unit_cannot_be_sold_by_web_and_bot_to_different_wallets(self):
+        second=LegacyUser.objects.create(user_id=202,is_verified=True,balance=1500,referral_code='stock')
+        ProductInventory.objects.create(product=self.product,remaining=1)
+        result=self.race(lambda i:place_order(self.account,self.product.pk,1,'',uuid.uuid4(),1000).pk if i==0 else
+                         place_bot_order(second.pk,self.product.pk,1,'',1000)[0])
+        self.assertEqual(result.count('denied'),1)
+        self.assertEqual((Order.objects.count(),OrderInventoryDebit.objects.count(),ProductInventory.objects.get().remaining),(1,1,0))
     def test_same_checkout_key_charged_once_concurrently(self):
         key=uuid.uuid4();results=self.race(lambda i:place_order(self.account,self.product.pk,1,'',key,1000).pk)
         self.assertEqual(results[0],results[1]);self.assertEqual(Order.objects.count(),1)

@@ -1,0 +1,11 @@
+{% extends 'admin/base_site.html' %}{% load static ui %}
+{% block responsive %}{{ block.super }}<link rel="stylesheet" href="{% static 'operator-hub.css' %}">{% endblock %}
+{% block content %}<section class="op-hub op-live-price"><article class="op-card"><header><h2>{{ p.name }}</h2><a href="{% url 'admin:portal_product_change' pk %}">مشخصات محصول</a></header>
+{% if error %}<p class="errornote" role="alert">{{ error }}</p>{% endif %}{% if p %}
+{% if field == 'stock' %}<p>موجودی فعلی فروشگاه: <strong>{% if p.stock == None %}نامحدود{% else %}{{ p.stock|fa_number }} عدد{% endif %}</strong>. تعداد در سفارش‌های سایت و ربات مشترک است. صفر یعنی ناموجود.</p>{% if p.source_available == False %}<p>این محصول در منبع نیز ناموجود است.</p>{% endif %}
+{% else %}<p>فروش برای هر {{ p.units|fa_number }} عدد: {{ p.sale|fa_number }} تومان، پیش از مالیات.</p>{% endif %}
+{% if preview %}<p>مقدار قبلی: {{ preview.old_label }} · مقدار جدید: <strong>{{ preview.new_label }} {% if field == 'sale' %}تومان{% endif %}</strong></p>
+<form method="post">{% csrf_token %}<input type="hidden" name="ticket" value="{{ preview.ticket }}"><button name="do" value="save" class="op-primary">ثبت تغییر</button> <a href="">بازگشت</a></form>
+{% else %}<form class="op-sale-form" method="post">{% csrf_token %}<label>{% if field == 'stock' %}موجودی جدید (تعداد){% else %}قیمت فروش ثابت (تومان){% endif %}<input inputmode="numeric" name="value" maxlength="24" required dir="ltr"></label><button class="op-primary">پیش‌نمایش</button></form>
+{% if field == 'stock' %}<form method="post">{% csrf_token %}<button name="value" value="unlimited">تنظیم موجودی نامحدود</button></form>{% endif %}{% endif %}{% endif %}
+</article></section>{% endblock %}
