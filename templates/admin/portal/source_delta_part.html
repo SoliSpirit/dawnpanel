@@ -1,0 +1,28 @@
+{% load ui %}
+{% if kind == 'added' or kind == 'removed' or kind == 'discovered' %}
+  <div class="rv-listing">
+    <div class="rv-listing-change" data-tone="{% if kind == 'removed' %}rose{% elif kind == 'discovered' %}blue{% else %}green{% endif %}">
+      <span class="rv-listing-icon">{% if kind == 'removed' %}{% icon 'x-circle' %}{% elif kind == 'discovered' %}{% icon 'search' %}{% else %}{% icon 'plus' %}{% endif %}</span>
+      <div>
+        <strong class="rv-listing-title">{% if kind == 'removed' %}از فهرست منبع حذف شد{% elif kind == 'discovered' %}برای اولین بار شناسایی شد{% else %}به فهرست منبع اضافه شد{% endif %}</strong>
+        <p class="rv-listing-flow">
+          <span><span class="visually-hidden">قبلی: </span>{% if kind == 'removed' %}در فهرست{% elif kind == 'discovered' %}پیشینه نامشخص{% else %}خارج از فهرست{% endif %}</span>
+          {% icon 'left' %}
+          <strong><span class="visually-hidden">تازه: </span>{% if kind == 'removed' %}خارج از فهرست{% else %}در فهرست{% endif %}</strong>
+        </p>
+      </div>
+    </div>
+    {% if report %}
+      {% if report.after != None %}
+        {% include 'admin/portal/source_quote_line.html' with label='قیمت منبع هنگام بررسی' amount=report.after units=report.new_units stock=report.available only %}
+      {% elif report.before != None %}
+        {% include 'admin/portal/source_quote_line.html' with label='آخرین قیمت پیش از حذف' amount=report.before units=report.old_units only %}
+      {% endif %}
+    {% endif %}
+  </div>
+{% elif rows %}
+  <dl class="op-source-deltas">{% for label,old,new in rows %}<div><dt>{{ label }}</dt><dd>قبلی: <bdi>{{ old }}</bdi></dd><dd>تازه: <strong><bdi>{{ new }}</bdi></strong></dd></div>{% endfor %}</dl>
+{% elif report and not report.delta %}
+  {% if report.before != None %}{% include 'admin/portal/source_quote_line.html' with label='قیمت قبلی منبع' amount=report.before units=report.old_units stock=report.was_available only %}{% endif %}
+  {% if report.after != None %}{% include 'admin/portal/source_quote_line.html' with label='قیمت منبع هنگام بررسی' amount=report.after units=report.new_units stock=report.available only %}{% endif %}
+{% endif %}

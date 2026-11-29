@@ -6,7 +6,7 @@
       <span class="rv-badge" data-tone="{{ i.badge_tone }}">{{ i.current_label }}</span>
     </div>
     <h2 id="rv-name-{{ i.pk|unlocalize }}"><bdi>{{ i.label }}</bdi></h2>
-    {% if i.event %}<div class="rv-changes"><strong>{{ i.event.get_kind_display }}</strong>{% include 'admin/portal/source_delta.html' with e=i.event only %}</div>{% endif %}
+    {% if i.event %}<div class="rv-changes">{% if i.event.kind != 'added' and i.event.kind != 'discovered' and i.event.kind != 'removed' %}<strong>{{ i.event.get_kind_display }}</strong>{% endif %}{% include 'admin/portal/source_delta.html' with e=i.event only %}</div>{% endif %}
     <table class="rv-ledger" aria-label="مقایسهٔ قیمت منبع و فروش، به تومان">
       <thead><tr><th scope="col">تومان</th><th scope="col">قبلی</th><th scope="col">تازه</th></tr></thead>
       <tbody><tr><th scope="row">قیمت منبع</th>

@@ -1,0 +1,10 @@
+{% load ui %}
+<div class="rv-listing-rate">
+  <dl>
+    <dt>{{ label }}</dt>
+    <dd><span class="rv-listing-money"><bdi>{{ amount|fa_number }}</bdi> تومان</span>
+      <span class="rv-listing-basis">{% if units %}برای هر <bdi>{{ units|fa_number }}</bdi> عدد{% else %}مبنای تعداد نامشخص{% endif %}</span></dd>
+  </dl>
+  {% if stock == True %}<span class="rv-listing-stock" data-tone="green">{% icon 'check-circle' %} موجود</span>
+  {% elif stock == False %}<span class="rv-listing-stock" data-tone="rose">{% icon 'x-circle' %} ناموجود</span>{% endif %}
+</div>

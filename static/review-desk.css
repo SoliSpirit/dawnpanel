@@ -64,10 +64,22 @@ html[data-theme="dark"] :is(.rv-desk,.rv-pager) {
 .rv-card .op-source-deltas>div,.rv-facts>div {display:grid; grid-template-columns:1fr 1fr; gap:2px 12px; border-inline-start:2px solid var(--dp-line); padding:5px 9px; border-radius:0; background:none}
 .rv-card .op-source-deltas dt {grid-column:1/-1}
 .rv-card .op-source-deltas dd {font-size:13px; overflow-wrap:anywhere}
-.rv-offer-quote {display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 10px; padding-block:7px; border-block:1px solid var(--dp-line)}
-.rv-offer-quote>span,.rv-facts dt {font-size:13px; color:var(--rv-quiet)}
-.rv-offer-quote strong {color:var(--dp-accent); font-size:21px; font-weight:800}
-.rv-offer-quote small {font-size:12px; font-weight:500}
+.rv-listing {min-width:0; padding:12px 14px; background:var(--dp-soft); border-radius:12px}
+.rv-listing-change {display:flex; align-items:center; gap:10px}
+.rv-listing-icon {flex:none; display:grid; place-items:center; inline-size:34px; block-size:34px; border-radius:10px; background:var(--tone-bg); color:var(--tone-fg)}
+.rv-listing-title {font-size:14px; font-weight:720; color:var(--dp-ink)}
+.rv-listing-flow {display:flex; align-items:center; flex-wrap:wrap; gap:3px 7px; font-size:12px; color:var(--rv-quiet)}
+.rv-listing-flow strong {font-weight:650; color:var(--tone-fg)}
+.rv-listing-flow .ui-icon,.rv-listing-stock .ui-icon {inline-size:14px; block-size:14px}
+.rv-listing-rate {min-width:0; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px}
+.rv-listing .rv-listing-rate {margin-block-start:10px; padding-block-start:10px; border-block-start:1px solid var(--dp-line)}
+.rv-listing-rate dl {min-width:0}
+.rv-listing-rate dt,.rv-listing-basis {font-size:12px; color:var(--rv-quiet)}
+.rv-listing-rate dd {display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 7px; line-height:1.6}
+.rv-listing-money {color:var(--dp-ink); font-size:13px; white-space:nowrap}
+.rv-listing-money bdi {font-size:21px; font-weight:780}
+.rv-listing-stock {display:inline-flex; align-items:center; gap:5px; padding:3px 8px; border-radius:20px; font-size:12px; font-weight:650; background:var(--tone-bg); color:var(--tone-fg)}
+.rv-facts dt {font-size:13px; color:var(--rv-quiet)}
 .rv-facts {display:grid; gap:4px}
 .rv-facts>div {display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; border:0; padding:0; font-size:13px; overflow-wrap:anywhere}
 .rv-actions {display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:2px 20px 13px}

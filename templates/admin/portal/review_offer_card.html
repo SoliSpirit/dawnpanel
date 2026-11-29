@@ -2,15 +2,22 @@
 <article class="rv-card" id="event-{{ e.pk|unlocalize }}" aria-labelledby="rv-event-name-{{ e.pk|unlocalize }}">
   <div class="rv-main">
     <div class="rv-meta"><span class="rv-origin">{% icon 'store' %} {{ e.source_label }} <span class="rv-dot">·</span> <bdi dir="ltr">#{{ e.external_id }}</bdi></span>
-      <span class="rv-badge" data-tone="{% if e.draft_decision == 'rejected' or e.kind == 'removed' %}rose{% elif e.kind == 'added' or e.kind == 'discovered' %}green{% else %}blue{% endif %}">{% if e.draft_decision == 'rejected' %}رد شده{% elif e.draft_decision == 'added' %}پیش‌نویس ساخته شد{% else %}{{ e.get_kind_display }}{% endif %}</span>
+      {% if e.draft_decision == 'rejected' %}<span class="rv-badge" data-tone="rose">رد شده</span>
+      {% elif e.draft_decision == 'added' %}<span class="rv-badge" data-tone="green">پیش‌نویس ساخته شد</span>
+      {% elif e.draft_stamp %}<span class="rv-badge" data-tone="amber">در انتظار بررسی</span>
+      {% elif e.kind != 'added' and e.kind != 'discovered' and e.kind != 'removed' %}<span class="rv-badge" data-tone="blue">{{ e.get_kind_display }}</span>{% endif %}
     </div>
     <h2 id="rv-event-name-{{ e.pk|unlocalize }}"><bdi>{{ e.label }}</bdi></h2>
     {% if e.draft_row %}
-      <div class="rv-offer-quote"><span>قیمت فعلی منبع برای {{ e.draft_row.price_per|fa_number }} عدد</span><strong><bdi>{{ e.draft_row.price|fa_number }}</bdi> <small>تومان</small></strong></div>
+      {% if e.after == e.draft_row.price and e.new_units == e.draft_row.price_per and e.available == e.draft_row.available and e.label == e.draft_row.name %}
+        {% include 'admin/portal/source_delta.html' with e=e only %}
+      {% else %}
+        {% include 'admin/portal/source_quote_line.html' with label='قیمت فعلی منبع برای ساخت پیش‌نویس' amount=e.draft_row.price units=e.draft_row.price_per stock=e.draft_row.available only %}
+        <details class="rv-disclosure"><summary>تغییر ثبت‌شده در گزارش {% icon 'chevron' %}</summary>{% include 'admin/portal/source_delta.html' with e=e only %}</details>
+      {% endif %}
       <dl class="rv-facts"><div><dt>محدودهٔ سفارش</dt><dd>{{ e.draft_row.min_order|fa_number }} تا {{ e.draft_row.max_order|fa_number }} عدد</dd></div>
         <div><dt>دسته‌بندی</dt><dd>{{ e.draft_row.category }}{% if e.new_category %} (جدید){% endif %}</dd></div></dl>
       {% if e.draft_row.name != e.label %}<p class="rv-note">نام فعلی: {{ e.draft_row.name }}</p>{% endif %}
-      <details class="rv-disclosure"><summary>تغییر ثبت‌شده در گزارش {% icon 'chevron' %}</summary>{% include 'admin/portal/source_delta.html' with e=e only %}</details>
       <p class="rv-note">پس از تأیید، محصول به‌صورت پیش‌نویس ساخته می‌شود.</p>
     {% else %}
       <div class="rv-changes">{% include 'admin/portal/source_delta.html' with e=e only %}</div>

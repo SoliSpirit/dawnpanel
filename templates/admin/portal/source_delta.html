@@ -1,3 +1,6 @@
-{% load ui %}{% if e.delta %}{% if e.delta.latest %}<strong>از آخرین مشاهده (تغییرات این اعلان)</strong><dl class="op-source-deltas">{% for label,old,new in e.alert_rows %}<div><dt>{{ label }}</dt><dd>قبلی: <bdi>{{ old }}</bdi></dd><dd>تازه: <strong><bdi>{{ new }}</bdi></strong></dd></div>{% endfor %}</dl><small>مقایسه با فهرست کامل قبلی:</small>{% endif %}
-<dl class="op-source-deltas">{% for label,old,new in e.field_rows %}<div><dt>{{ label }}</dt><dd>قبلی: <bdi>{{ old }}</bdi></dd><dd>تازه: <strong><bdi>{{ new }}</bdi></strong></dd></div>{% endfor %}</dl>{% endif %}
-{% if not e.delta or e.kind == 'removed' or e.kind == 'added' or e.kind == 'discovered' %}<p>در فهرست منبع: {% if e.before != None %}قبلاً {{ e.before|fa_number }} تومان برای {{ e.old_units|fa_number }} عدد؛ {% endif %}{% if e.after != None %}اکنون <strong>{{ e.after|fa_number }} تومان برای {{ e.new_units|fa_number }} عدد</strong> · {% if e.available %}موجود{% else %}ناموجود{% endif %}{% else %}دیگر در فهرست نیست.{% endif %}</p>{% endif %}
+{% if e.delta.latest %}
+  <strong>از آخرین مشاهده (تغییرات این اعلان)</strong>
+  {% include 'admin/portal/source_delta_part.html' with kind=e.delta.latest.kind rows=e.alert_rows only %}
+  <small>مقایسه با فهرست کامل قبلی:</small>
+{% endif %}
+{% include 'admin/portal/source_delta_part.html' with kind=e.kind rows=e.field_rows report=e only %}
