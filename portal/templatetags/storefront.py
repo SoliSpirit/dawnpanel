@@ -3,6 +3,7 @@ from django.templatetags.static import static
 from portal.product_art import artwork_key, gallery_path
 from portal.pricing import pricing_for, BusinessError
 from portal.catalog_pages import section_url
+from portal.storefront_copy import product_copy
 register = template.Library()
 register.simple_tag(section_url)
 
@@ -100,9 +101,4 @@ def post_image(post,theme='light',width=None):
 
 @register.filter
 def storefront_description(product):
-    import re
-    text=product.description or ''
-    if text.startswith('شناسه خدمت در سایت قبلی:'):
-        text=text.split('؛',1)[-1].strip()
-        text=re.sub(r'^#\d+\s*\|\s*','',text).replace('|',' · ')
-    return text or 'قیمت، شرایط و جزئیات این محصول را پیش از سفارش بررسی کنید.'
+    return product_copy(product)

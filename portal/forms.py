@@ -1,5 +1,8 @@
 from django import forms
+from django.utils.html import escape
 from .models import Ticket
+from .pricing import MAX_QUANTITY
+from .storefront_copy import destination_guide
 
 PERSIAN_DIGITS = str.maketrans('۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩', '01234567890123456789')
 
@@ -15,6 +18,33 @@ class CodeForm(forms.Form):
 class OrderForm(forms.Form):
     quantity=forms.IntegerField(label='تعداد',min_value=1,max_value=100000000)
     target=forms.CharField(label='لینک یا شناسه مقصد',max_length=1500,required=False,widget=forms.TextInput(attrs={'dir':'ltr','placeholder':'https://…'}))
+
+    def __init__(self,*args,product,collect_target,stock=None,**kwargs):
+        super().__init__(*args,**kwargs)
+        quantity=self.fields['quantity']
+        if product.min_order==product.max_order:
+            quantity.widget=forms.HiddenInput()
+        else:
+            limit=min(product.max_order or MAX_QUANTITY,MAX_QUANTITY)
+            quantity.widget.attrs.update(min=product.min_order,max=min(limit,stock) if stock is not None else limit)
+        if not collect_target:
+            del self.fields['target']
+            return
+        target=self.fields['target']
+        target.required=product.need_link
+        if product.platform in ('ai','other'):
+            target.label='ایمیل یا توضیحات سفارش'
+            target.widget.attrs.update(dir='auto',placeholder='ایمیل یا اطلاعات سفارش')
+            target.help_text='اطلاعات لازم برای تحویل، مطابق توضیحات محصول.'
+        elif product.need_link and (guide:=destination_guide(product)):
+            target.label=guide[0]
+            target.widget.attrs.update(dir='auto',placeholder=guide[0])
+        if product.target_prompt and product.target_prompt.strip():
+            # Django's default form renderer treats help_text as HTML.
+            target.help_text=escape(product.target_prompt.strip())
+        if not target.required:
+            target.label+=' (اختیاری)'
+        target.error_messages['required']='اطلاعات مقصد را وارد کنید.'
 class TicketForm(forms.ModelForm):
     body=forms.CharField(label='پیام',min_length=5,max_length=5000,widget=forms.Textarea)
     class Meta: model=Ticket;fields=['subject','priority']

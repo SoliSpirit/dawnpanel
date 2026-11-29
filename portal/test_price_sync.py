@@ -785,6 +785,15 @@ class PriceSyncTests(TransactionTestCase):
         result=self.client.get('/services/',{'q':'  پريميوم\u200c١٢ تلگرام  '})
         self.assertEqual(result.context['page'].paginator.count,1)
 
+    def test_reaction_search_requires_the_requested_symbol_as_well_as_the_words(self):
+        for name in ('ری‌اکشن ❤️','ری‌اکشن ❤‍🔥','ری‌اکشن 🇮🇷','پکیج ❤️ و 👍'):
+            Product.objects.create(name=name,category=self.category,price=700,platform='rubika',show_on_website=True)
+        for query,names in [('❤',{'ری‌اکشن ❤️','پکیج ❤️ و 👍'}),('ری اكشن ❤️',{'ری‌اکشن ❤️'}),
+                            ('❤️‍🔥',{'ری‌اکشن ❤‍🔥'}),('🇮🇷',{'ری‌اکشن 🇮🇷'}),('💎',set())]:
+            with self.subTest(query=query):
+                response=self.client.get('/services/',{'q':query})
+                self.assertEqual({f.name for f in response.context['page']},names)
+
     def test_subcategory_options_keep_siblings_when_search_is_empty(self):
         extra=Category.objects.create(name='Sibling')
         Product.objects.create(name='Sibling item',category=extra,platform='ai',price=500,show_on_website=True)

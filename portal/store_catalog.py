@@ -7,6 +7,7 @@ import unicodedata
 from .models import ProductVisual, SourceProduct
 from .catalog_aliases import web_aliases
 from .services import BusinessError, price_for, public_products
+from .storefront_copy import product_copy
 
 
 TAXONOMY = [
@@ -34,6 +35,16 @@ CATEGORY_MAP = {
 }
 MESSAGING = {'telegram','rubika','eitaa','bale'}
 SEARCH_CHARS = str.maketrans('يك۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩', 'یک01234567890123456789')
+# Search reaction choices as symbols too. Text/emoji presentation is immaterial;
+# joined reactions (❤‍🔥), skin tones and flags identify distinct choices.
+_PICTOGRAPH = r'[\u2190-\u27bf\U0001f000-\U0001faff][\U0001f3fb-\U0001f3ff]?'
+_EMOJI = re.compile(r'[\U0001f1e6-\U0001f1ff]{2}|[0-9#*]\u20e3|'+_PICTOGRAPH+r'(?:\u200d'+_PICTOGRAPH+r')*')
+
+
+def search_symbols(value):
+    return set(_EMOJI.findall(value.replace('\ufe0f','').replace('\ufe0e','')))
+
+
 BRANDS = (
     ('chatgpt', ('chatgpt', 'chat gpt', 'چت جی پی تی', 'چت جیپیتی')),
     ('gemini', ('gemini', 'جمینای')),
@@ -158,7 +169,11 @@ def category_tiles(items):
 
 def filter_families(items, *, section='', platform='', category='', query='', collection=''):
     result = []
+    symbols=search_symbols(query)
+    requested=bool(query.strip())
     query = search_text(query)
+    if requested and not (query or symbols):
+        return []
     terms = next((aliases for _,aliases in BRANDS if query in aliases), ())
     for family in items:
         if section and family.section != section:
@@ -169,9 +184,11 @@ def filter_families(items, *, section='', platform='', category='', query='', co
                    and (not category or str(p.category_id) == category)]
         if not matches:
             continue
-        if query:
-            text = search_text(' '.join([family.name,family.summary]+
-                [p.name+' '+(p.description or '') for p in matches]))
+        if query or symbols:
+            copy=' '.join([family.name,family.summary]+[p.name+' '+product_copy(p) for p in matches])
+            if symbols and not symbols.issubset(search_symbols(copy)):
+                continue
+            text = search_text(copy)
             if terms and not any(term in text for term in terms):
                 continue
             if not terms and not all(word in text for word in query.split()):

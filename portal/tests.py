@@ -919,7 +919,8 @@ class SecurityAndCommerceTests(TransactionTestCase):
     def test_guest_order_returns_to_exact_product_after_localized_otp(self):
         client=Client()
         url=self.product.get_absolute_url()
-        self.assertRedirects(client.post(url,{'quantity':20,'target':'sample-delivery'}),'/login/',fetch_redirect_response=False)
+        self.assertNotContains(client.get(url),'name="target"')
+        self.assertRedirects(client.post(url,{'quantity':20}),'/login/',fetch_redirect_response=False)
         draft=client.session['order_draft']
         self.assertEqual(draft['product_id'],self.product.pk)
         self.assertNotIn('target',draft)
@@ -931,6 +932,7 @@ class SecurityAndCommerceTests(TransactionTestCase):
         self.assertRedirects(client.post('/login/verify/',{'code':'۱۲۳٤۵۶'}),url,fetch_redirect_response=False)
         restored=client.get(url)
         self.assertEqual(restored.context['form']['quantity'].value(),20)
+        self.assertTrue(restored.context['form'].fields['target'].required)
         self.assertNotContains(restored,'sample-delivery')
         self.assertIn('no-store',restored['Cache-Control'])
         review=client.post(url,{'quantity':20,'target':'sample-delivery'})
@@ -959,6 +961,86 @@ class SecurityAndCommerceTests(TransactionTestCase):
         response=self.client.get(self.product.get_absolute_url())
         self.assertFalse(response.context['restored'])
         self.assertNotIn('order_draft',self.client.session)
+
+    def test_old_catalogue_amounts_and_foreign_checkout_instructions_are_not_sales_copy(self):
+        p=self.product
+        p.description=('شناسه خدمت در سایت قبلی: #10؛\n'
+            '#10 | ⚜ ری اکشن قلب ♥ روبیکا (16,450 تومان) | استارت آنی | حداقل ۱۰ / حداکثر ۱۰,۰۰۰ | ۳۲,۹۰۰ تومان | هر ۱,۰۰۰\n'
+            'متن تحویل فروشگاه؛ با پشتیبانی هماهنگ کنید.')
+        p.save();ProductSaleOverride.objects.create(product=p,units=p.price_per,amount=37001)
+        response=self.client.get(p.get_absolute_url())
+        self.assertNotContains(response,'16,450');self.assertNotContains(response,'۳۲,۹۰۰')
+        self.assertContains(response,'استارت آنی');self.assertContains(response,'متن تحویل فروشگاه')
+        self.assertEqual(response.context['pricing'].pack,37001)
+        from .templatetags.storefront import storefront_description
+        p.description='شرایط اختصاصی یک‌ساله\n\nنحوه فعال‌سازی و تحویل\nپلن دلخواه را انتخاب و سفارش را ثبت و پرداخت کنید.\nدر صورت نیاز، اطلاعات لازم را طبق راهنما از پنل کاربری ارسال کنید.\nتیم پریم استور در کوتاه‌ترین زمان اشتراک را فعال می‌کند و وضعیت سفارش را از پنل دنبال می‌کنید.\nیادداشت آخر فروشگاه'
+        copy=storefront_description(p)
+        self.assertIn('شرایط اختصاصی یک‌ساله',copy);self.assertIn('یادداشت آخر فروشگاه',copy)
+        self.assertNotIn('تیم پریم استور',copy)
+        p.description='هزینهٔ ارسال جداگانه 16,450 تومان است. تأمین‌کننده: پریم استور.'
+        self.assertEqual(storefront_description(p),p.description)
+
+    def test_delivery_field_and_empty_description_use_the_selected_service(self):
+        from .service_art import SERVICE_TITLES
+        p=Product.objects.create(pk=50,category=self.category,platform='rubika',price=10000,price_per=1000,
+            min_order=100,max_order=90000,need_link=True,show_on_website=True,name=SERVICE_TITLES['rubika'][50])
+        url=p.get_absolute_url();response=self.client.get(url)
+        self.assertTrue(response.context['form'].fields['target'].required)
+        self.assertContains(response,'لینک کانال روبیکا');self.assertNotContains(response,'قیمت، شرایط و جزئیات این محصول را پیش از سفارش بررسی کنید.')
+        response=self.client.post(url,{'quantity':150,'target':''})
+        self.assertIn('target',response.context['form'].errors)
+        self.assertEqual(response.context['display_total'],1500)
+        p.name='محصول تغییرنام‌یافته';p.need_link=False;p.target_type='none';p.save()
+        response=self.client.get(p.get_absolute_url())
+        self.assertNotContains(response,'لینک کانال روبیکا')
+        self.assertFalse(response.context['form'].fields['target'].required)
+
+    def test_edit_order_review_recalls_private_selection_and_requires_a_new_confirmation(self):
+        url=self.product.get_absolute_url()
+        self.client.post(url,{'quantity':23,'target':'sample-delivery'})
+        old=self.client.session['checkout']
+        self.assertNotContains(self.client.get(url),'sample-delivery')
+        edited=self.client.post(url,{'edit_checkout':old['key']})
+        self.assertEqual(edited.context['form']['quantity'].value(),23)
+        self.assertEqual(edited.context['form']['target'].value(),'sample-delivery')
+        self.assertEqual(edited.context['display_total'],230)
+        self.assertIn('no-store',edited.headers['Cache-Control'])
+        self.assertContains(edited,'noindex,nofollow')
+        self.assertNotIn('checkout',self.client.session)
+        self.client.post('/account/checkout/',{'key':old['key']})
+        self.assertFalse(Order.objects.exists())
+        self.client.post(url,{'quantity':22,'target':'changed-destination'})
+        new=self.client.session['checkout'];self.assertNotEqual(new['key'],old['key'])
+        self.client.post(url,{'edit_checkout':old['key']})
+        self.assertEqual(new,self.client.session['checkout'])
+        self.client.post('/account/checkout/',{'key':new['key']})
+        self.assertEqual(Order.objects.values_list('quantity','target_link','total_price').get(),(22,'changed-destination',220))
+
+    def test_quantity_changed_during_login_resets_the_fixed_hidden_quantity(self):
+        url=self.product.get_absolute_url()
+        session=self.client.session;session['order_draft']={'product_id':self.product.pk,'quantity':20,'at':timezone.now().timestamp()};session.save()
+        Product.objects.filter(pk=self.product.pk).update(min_order=5,max_order=5)
+        page=self.client.get(url)
+        self.assertEqual(page.context['form']['quantity'].value(),5)
+        self.assertEqual(page.context['display_total'],50)
+        self.assertContains(page,'تعداد قبلی دیگر قابل سفارش نیست')
+        self.assertNotIn('order_draft',self.client.session)
+
+    def test_crypto_ticket_links_only_when_the_form_has_an_approved_usable_currency(self):
+        from .models import CurrencyPricing
+        coin=Currency.objects.create(code='USDT',name='تتر',rate=85000,type='crypto')
+        CurrencyPricing.objects.create(currency=coin,source='nobitex')
+        link='href="/account/charge/crypto/"'
+        with patch('portal.crypto_topups.method_open',return_value=True):
+            for url in ('/rates/','/account/charge/'):
+                self.assertNotContains(self.client.get(url),link)
+            self.assertFalse(self.client.get('/account/charge/crypto/').context['has_rates'])
+            CurrencyPricing.objects.filter(currency=coin).update(source='manual')
+            for url in ('/rates/','/account/charge/'):
+                self.assertContains(self.client.get(url),link)
+            self.assertTrue(self.client.get('/account/charge/crypto/').context['has_rates'])
+        with patch('portal.crypto_topups.method_open',return_value=False):
+            self.assertNotContains(self.client.get('/rates/'),link)
     def test_rate_limit(self):
         self.assertTrue(rate_limit('test',2,60));self.assertTrue(rate_limit('test',2,60));self.assertFalse(rate_limit('test',2,60))
     def test_phone_normalization(self):

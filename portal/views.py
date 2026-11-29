@@ -28,19 +28,22 @@ ORDER_DRAFT_AGE = timedelta(minutes=20)
 @never_cache
 @require_http_methods(['GET','HEAD'])
 def exchange_board(request):
+    from .crypto_topups import method_open
     from .exchange_rates import SOURCES, currency_rates, RateError, source_link
     rows=[]
     now=timezone.now()
+    has_crypto=False
     for currency in Currency.objects.filter(is_active=True).exclude(code='TOMAN').select_related('fx').order_by('code'):
         policy=getattr(currency,'fx',None)
         src=policy.source if policy else 'manual'
         try:rates=currency_rates(currency,now=now)
         except RateError:rates=None
+        if rates and currency.type=='crypto':has_crypto=True
         rows.append({'code':currency.code,'name':currency.name,'rates':rates,
                      'source':SOURCES[src][0] if src in SOURCES else 'نرخ دستی فروشگاه',
                      'url':source_link(src,currency.code),
                      'at':policy.published_at if src in SOURCES else currency.updated_at})
-    return render(request,'exchange_rates.html',{'rows':rows,'title':'نرخ خرید و فروش ارز | دان‌پنل',
+    return render(request,'exchange_rates.html',{'rows':rows,'crypto_open':method_open('crypto'),'has_crypto_rate':has_crypto,'title':'نرخ خرید و فروش ارز | دان‌پنل',
         'description':'نرخ خرید از مشتری و نرخ فروش به مشتری به تومان، با مرجع و زمان ثبت نرخ.'})
 
 
@@ -126,7 +129,7 @@ def catalog(request,section_key=None):
         'title':(heading if section_key else label)+' | فروشگاه دان‌پنل','description':description})
 
 @require_http_methods(['GET','HEAD','POST'])
-@sensitive_post_parameters('target')
+@sensitive_post_parameters('target','edit_checkout')
 def product(request,pk,slug=None):
     items=families()
     family,p=next(((f,plan) for f in items for plan in f.plans
@@ -139,6 +142,17 @@ def product(request,pk,slug=None):
     draft=request.session.get('order_draft')
     initial={'quantity':p.min_order}
     restored=False
+    editing=request.method=='POST' and 'edit_checkout' in request.POST
+    if editing:
+        # Only the current, explicitly reopened review can restore a delivery
+        # target. Its old confirmation must not remain payable after that.
+        pending=request.session.get('checkout')
+        if (not request.user.is_authenticated or not pending or pending['product_id']!=p.pk
+                or not secrets.compare_digest(request.POST['edit_checkout'].encode(),pending['key'].encode())):
+            messages.info(request,'این مرور سفارش دیگر باز نیست. انتخاب فعلی را بررسی کنید.')
+            return redirect(p)
+        initial.update(quantity=pending['quantity'],target=pending['target'])
+        request.session.pop('checkout')
     if draft:
         if timezone.now().timestamp()-draft['at']>ORDER_DRAFT_AGE.total_seconds():
             request.session.pop('order_draft',None)
@@ -146,50 +160,53 @@ def product(request,pk,slug=None):
               draft['product_id'] in {p.pk, *(alias.pk for alias in p.web_aliases)}):
             initial['quantity']=draft['quantity']
             restored=True
-    form=OrderForm(request.POST if request.method=='POST' else None,initial=initial)
-    if p.min_order==p.max_order:
-        from django.forms import HiddenInput
-        form.fields['quantity'].widget=HiddenInput()
-    else:
-        form.fields['quantity'].widget.attrs.update(min=p.min_order,max=min(p.max_order or 100000000,100000000))
-    if p.platform in ('ai','other'):
-        form.fields['target'].label='ایمیل یا توضیحات سفارش'
-        form.fields['target'].help_text='اطلاعات لازم برای تحویل، مطابق توضیحات محصول.'
-        form.fields['target'].widget.attrs['placeholder']='ایمیل یا اطلاعات سفارش'
-    pricing=quote=None
+    pricing=minimum=None
     try:
         pricing=pricing_for(p)
-        if pricing.stock is not None:
-            form.fields['quantity'].widget.attrs['max']=min(p.max_order or 100000000,pricing.stock)
-        quote=pricing.quote(p.min_order)
-        if restored:
-            quote=pricing.quote(initial['quantity'])
+        minimum=pricing.quote(p.min_order)
     except BusinessError: pass
-    if request.method=='POST' and form.is_valid():
-        try:
-            if not pricing: raise BusinessError('قیمت محصول نیاز به بررسی دارد.')
-            quote=pricing.quote(form.cleaned_data['quantity'])
-            if p.need_link and not form.cleaned_data['target'].strip(): raise BusinessError('اطلاعات مقصد را وارد کنید.')
-            selection={'product_id':p.pk,'quantity':form.cleaned_data['quantity'],'target':form.cleaned_data['target']}
+    quote=minimum
+    adjusted=False
+    if (restored or editing) and minimum is not None:
+        try:quote=pricing.quote(initial['quantity'])
+        except BusinessError:
+            initial['quantity']=p.min_order
+            adjusted=True
+            if restored:request.session.pop('order_draft',None)
+    submitting=request.method=='POST' and not editing
+    form=OrderForm(request.POST if submitting else None,initial=initial,product=p,
+                   collect_target=request.user.is_authenticated,stock=pricing.stock if pricing else None)
+    if submitting:
+        form.is_valid()
+        quantity=form.cleaned_data.get('quantity')
+        quote=None
+        if quantity is not None and pricing:
+            try:quote=pricing.quote(quantity)
+            except BusinessError as e:form.add_error('quantity',str(e))
+        elif not pricing:form.add_error(None,'قیمت محصول نیاز به بررسی دارد.')
+        if quote is not None and not form.errors:
             if not request.user.is_authenticated:
                 # Keep the selected plan and quantity, not the guest's delivery data.
-                request.session['order_draft']={'product_id':p.pk,'quantity':selection['quantity'],
+                request.session['order_draft']={'product_id':p.pk,'quantity':quantity,
                                                'at':timezone.now().timestamp()}
                 request.session['login_return']=p.get_absolute_url()
                 return redirect('login')
             request.session.pop('order_draft',None)
-            key=str(uuid.uuid4()); pending={**selection,'quoted_total':quote.total,'quoted_breakdown':quote.breakdown,'key':key}
+            key=str(uuid.uuid4())
+            pending={'product_id':p.pk,'quantity':quantity,'target':form.cleaned_data['target'],
+                     'quoted_total':quote.total,'quoted_breakdown':quote.breakdown,'key':key}
             request.session['checkout']=pending
             response=render(request,'review.html',{'product':p,'pending':pending,'total':quote.total,'quote':quote,'title':'تایید سفارش','private_page':True})
             response['Cache-Control']='private, no-store'
             return response
-        except BusinessError as e: form.add_error(None,str(e))
+    private=restored or request.method=='POST'
     response=render(request,'product.html',{'product':p,'family':family,
         'related':[f for f in items if family and f.section==family.section and f is not family][:4],
         'form':form,'pricing':pricing,'quote':quote,'display_total':quote.total if quote else None,'restored':restored,
+        'orderable':minimum is not None,'editing':editing,'adjusted':adjusted,'private_page':private,
         'sold_out':pricing is not None and pricing.stock is not None and pricing.stock<p.min_order,
         'title':p.name+' | دان‌پنل','description':p.seo_description or (p.name+'؛ مشاهده قیمت، شرایط سفارش و پشتیبانی در دان پنل.')[:160]})
-    if restored or request.method=='POST': response['Cache-Control']='private, no-store'
+    if private: response['Cache-Control']='private, no-store'
     return response
 
 
@@ -325,7 +342,7 @@ def order_detail(request,pk):
 
 @login_required
 def charge(request):
-    from .crypto_topups import method_open
+    from .crypto_topups import available_rates,method_open
     from .exchange_rates import currency_rates,RateError
     form=ChargeForm(request.POST or None)
     if request.method=='POST' and form.is_valid():
@@ -337,7 +354,8 @@ def charge(request):
     star=Currency.objects.filter(code='STAR',type='telegram',is_active=True).select_related('fx').first()
     try:star_buy=currency_rates(star).buy if star and method_open('stars') else None
     except RateError:star_buy=None
-    return render(request,'charge.html',{'form':form,'title':'شارژ کیف پول','crypto_open':method_open('crypto'),'star_buy':star_buy})
+    crypto=method_open('crypto')
+    return render(request,'charge.html',{'form':form,'title':'شارژ کیف پول','crypto_open':crypto,'has_crypto_rate':crypto and bool(available_rates()),'star_buy':star_buy})
 
 @require_GET
 def payment_callback(request):

@@ -15,20 +15,26 @@
   </details>{% endif %}
 </div>
 <aside class="family-purchase"><span class="eyebrow">خلاصه انتخاب شما</span><h2>{{ family.name }}</h2><p class="selected-plan-label">{% if product.visual.plan_name %}{{ product.visual.plan_name }}{% else %}{{ product.name }}{% endif %}</p>
-  {% if restored %}<p class="order-restored" role="status">پلن و تعداد بازیابی شد. اطلاعات تحویل را وارد کن و مبلغ را بررسی کن.</p>{% endif %}
-  {% if display_total != None %}
+  {% if adjusted %}<p class="order-restored" role="status">تعداد قبلی دیگر قابل سفارش نیست. فرم با حداقل تعداد فعلی باز شد؛ قبل از ادامه، تعداد و مبلغ را بررسی کن.</p>
+  {% elif editing %}<p class="order-restored" role="status">در حال اصلاح سفارش هستی. پس از تغییر تعداد یا مقصد، دوباره مبلغ را بررسی کن.</p>
+  {% elif restored and orderable %}<p class="order-restored" role="status">پلن و تعداد بازیابی شد. اطلاعات تحویل را وارد کن و مبلغ را بررسی کن.</p>{% endif %}
+  {% if orderable %}
     <p class="purchase-pricing-label">{% if product.min_order == product.max_order %}مبلغ سفارش{% else %}برآورد مبلغ برای تعداد انتخابی{% endif %}</p>
-    <div class="purchase-price" aria-live="polite"><strong data-order-estimate data-pack="{{ pricing.pack|stringformat:'d' }}" data-unit="{{ pricing.price_per|stringformat:'d' }}" data-tax-bps="{{ quote.tax_bps|stringformat:'d' }}">{{ display_total|number }}</strong><span>تومان</span></div>
-    {% if quote.tax_bps %}<dl class="purchase-breakdown"><dt>مبلغ پیش از مالیات</dt><dd><span data-subtotal>{{ quote.subtotal|number }}</span> تومان</dd><dt>مالیات ({{ quote.tax_percent|floatformat:"-2" }}٪)</dt><dd><span data-tax-amount>{{ quote.tax_amount|number }}</span> تومان</dd></dl>{% endif %}
-    {% if product.min_order != product.max_order %}<p class="purchase-rate">{{ pricing.pack|number }} تومان به‌ازای {{ product.price_per|number }} عدد{% if quote.tax_bps %}، پیش از مالیات{% endif %}</p>{% endif %}
+    <div class="purchase-price" aria-live="polite"><strong data-order-estimate data-pack="{{ pricing.pack|stringformat:'d' }}" data-unit="{{ pricing.price_per|stringformat:'d' }}" data-tax-bps="{{ pricing.tax_bps|stringformat:'d' }}">{{ display_total|default_if_none:'—'|number }}</strong><span>تومان</span></div>
+    {% if pricing.tax_bps %}<dl class="purchase-breakdown"><dt>مبلغ پیش از مالیات</dt><dd><span data-subtotal>{% if quote %}{{ quote.subtotal|number }}{% else %}—{% endif %}</span> تومان</dd><dt>مالیات ({{ product.tax_percent|floatformat:"-2" }}٪)</dt><dd><span data-tax-amount>{% if quote %}{{ quote.tax_amount|number }}{% else %}—{% endif %}</span> تومان</dd></dl>{% endif %}
+    {% if product.min_order != product.max_order or product.min_order != product.price_per %}<p class="purchase-rate">{{ pricing.pack|number }} تومان به‌ازای {{ product.price_per|number }} عدد{% if pricing.tax_bps %}، پیش از مالیات{% endif %}</p>{% endif %}
   {% else %}<p class="order-restored">{% if sold_out %}این محصول فعلاً ناموجود است.{% else %}قیمت نیازمند بررسی پشتیبانی است.{% endif %}</p>{% endif %}
   {% if pricing.stock != None and not sold_out %}<p>موجودی قابل سفارش: {{ pricing.stock|number }} عدد</p>{% endif %}
-  <form method="post" action="{{ product.get_absolute_url }}">{% csrf_token %}{{ form.as_p }}<label class="check"><input type="checkbox" required><span>قوانین سفارش را مطالعه کرده‌ام.</span></label><a class="purchase-support" href="/terms/">مشاهده قوانین سفارش</a><button class="button full" type="submit"{% if display_total == None %} disabled{% endif %}>{% if user.is_authenticated %}بررسی سفارش و ادامه{% else %}ورود و ادامه سفارش{% endif %} ←</button></form>
+  <form method="post" action="{{ product.get_absolute_url }}">{% csrf_token %}{{ form.as_p }}
+    {% if user.is_authenticated %}<label class="check"><input type="checkbox" required><span>قوانین سفارش را مطالعه کرده‌ام.</span></label>
+    {% else %}<p>بعد از ورود به همین پلن برمی‌گردی و می‌توانی {% if product.need_link %}اطلاعات تحویل را وارد و {% endif %}سفارش را بررسی کنی.</p>{% endif %}
+    <a class="purchase-support" href="/terms/">مشاهده قوانین سفارش</a><button class="button full" type="submit"{% if not orderable %} disabled{% endif %}>{% if user.is_authenticated %}بررسی سفارش و ادامه{% else %}ورود و ادامه سفارش{% endif %} ←</button></form>
   <p class="purchase-note">مبلغ نهایی قبل از برداشت از کیف پول نمایش داده می‌شود. رمز یا کد ورود ارسال نکن.</p><a class="purchase-support" href="/contact/">سوالی داری؟ از پشتیبانی بپرس ←</a>
 </aside>
 <div class="family-info-area">
-  <section class="product-information prose"><h2>جزئیات {% if product.visual.plan_name %}پلن انتخاب‌شده{% else %}محصول{% endif %}</h2>{{ product|storefront_description|linebreaks }}{% if product.target_prompt %}<div class="notice">{{ product.target_prompt }}</div>{% endif %}
-  <dl class="product-facts"><div><dt>حداقل سفارش</dt><dd>{{ product.min_order|number }} {% if family.subscription %}اشتراک{% else %}عدد{% endif %}</dd></div><div><dt>حداکثر سفارش</dt><dd>{{ product.max_order|default:'طبق شرایط محصول' }}</dd></div><div><dt>پیگیری سفارش</dt><dd>از حساب کاربری دان‌پنل</dd></div></dl></section>
+  <section class="product-information prose"><h2>جزئیات {% if product.visual.plan_name %}پلن انتخاب‌شده{% else %}محصول{% endif %}</h2>{{ product|storefront_description|linebreaks }}
+  {% if not user.is_authenticated and product.target_prompt %}<div class="notice">{{ product.target_prompt }}</div>{% endif %}
+  <dl class="product-facts"><div><dt>حداقل سفارش</dt><dd>{{ product.min_order|fa_number }} عدد</dd></div><div><dt>حداکثر سفارش</dt><dd>{% if product.max_order %}{{ product.max_order|fa_number }} عدد{% else %}طبق شرایط محصول{% endif %}</dd></div><div><dt>پیگیری سفارش</dt><dd>از حساب کاربری دان‌پنل</dd></div></dl></section>
   <section class="product-information product-faq"><h2>پیش از خرید بدان</h2>{% if family.plans|length > 1 %}<details><summary>چطور پلن را تغییر بدهم؟</summary><p>از گزینه‌های بالای صفحه پلن را انتخاب کن. جزئیات و فرم خرید مربوط به همان پلن نمایش داده می‌شود.</p></details>{% endif %}<details><summary>روش و زمان تحویل چیست؟</summary><p>روش تحویل به محصول و پلن بستگی دارد. توضیحات را بخوان و اگر زمان تحویل یا نوع اکانت مشخص نیست، پیش از پرداخت از پشتیبانی بپرس.</p></details><details><summary>سفارش را از کجا پیگیری کنم؟</summary><p>کد پیگیری و وضعیت سفارش در بخش سفارش‌های حساب دان‌پنل ثبت می‌شود.</p></details></section>
 </div>
 </div>

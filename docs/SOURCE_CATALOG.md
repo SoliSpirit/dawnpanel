@@ -128,6 +128,13 @@ category IDs and historical orders are not rewritten. The legacy `platform`,
 numeric `category`, search and pagination links still work; `section` adds the
 curated category filter. Counts refer to visible product families, not plans.
 Minimum card prices use actual checkout totals for minimum order quantities.
+Search includes words and reaction symbols. Persian and Arabic digit/letter
+variants still match; flags and joined emoji such as ❤‍🔥 remain distinct.
+Reference-import price rows and the known supplier checkout boilerplate are
+rendered as storefront copy, without duplicating archived prices or sending
+customers to another shop's panel. Original descriptions remain available in
+management. Service-specific delivery hints for empty reference descriptions
+use reviewed SKU/title/platform triples; they never assert speed or stock.
 
 The storefront also supports `collection=subscriptions` and
 `collection=messaging`. Available subcategories are scoped to the chosen
@@ -135,7 +142,10 @@ collection/platform, not to the current search or subcategory selection.
 Product pages estimate variable-quantity totals using integer rounding; the
 server always recalculates at review and again before debiting the wallet.
 A guest can return to the same plan and quantity after login for up to 20
-minutes; delivery information is not retained in a guest draft.
+minutes. The shop asks for delivery information after login. If the previous
+quantity is no longer orderable but the minimum is, the form explains the
+reset. **اصلاح سفارش** reopens the authenticated customer's current review
+with its quantity and destination, and requires a fresh confirmation.
 
 ## Tax and wallet totals
 
@@ -193,8 +203,8 @@ price per 1,000 and maximum/minimum fields. Prices are integer toman. Unknown
 currencies, fractional currency units, missing variants and inconsistent units
 are rejected. Photos fall back to the existing DawnPanel illustrations.
 
-Existing unlinked Telegram-only products remain private. Imported `other` and
-Telegram products may be published through their source association. Customers
+Telegram service products remain ineligible on the website even with a source
+association. Imported `other` products can be published on the web. Customers
 use the existing DawnPanel checkout/wallet/gateway. **Orders are not automatically
 sent to suppliers.** Source availability does not guarantee merchant fulfilment.
 Descriptions and delivery requirements must be reviewed by the merchant.

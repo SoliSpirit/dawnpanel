@@ -54,7 +54,10 @@ Previously completed orders, receipts and refunds retain their original amounts.
 
 ## Ticket-only crypto top-ups
 
-The wallet page and Telegram crypto button link to `/account/charge/crypto/`.
+The wallet and public rates pages link to `/account/charge/crypto/` only when
+the method is enabled and an active crypto has a usable buy rate. If approval
+expires, those pages explain why the request is unavailable. The Telegram
+crypto button points to the same ticket workflow.
 The shared legacy `crypto` payment-method switch controls availability. The
 authenticated user selects an active crypto and quantity. The private ticket
 records the indicative buy rate but does not change the balance. Support
