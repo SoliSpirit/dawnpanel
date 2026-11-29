@@ -8,6 +8,31 @@ from .source_links import product_page
 
 DENA_PRICE_PER = 1000
 DENA_PRICE_COLUMN = f'قیمت هر {DENA_PRICE_PER} عدد'
+DIGITS=str.maketrans('۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩٬','01234567890123456789,')
+
+
+def dena_basis(header):
+    m=re.fullmatch(r'قیمت هر ([1-9][0-9]*|[1-9][0-9]{0,2}(?:,[0-9]{3})+) عدد',
+                   ' '.join(header.translate(DIGITS).split()))
+    if m and len(m[1])<=12 and (n:=int(m[1].replace(',','')))<=100_000_000:return n
+    return None
+
+
+def prem_details(product,entry,variant):
+    """Public offer terms only, excluding cart actions and dynamic request URLs."""
+    def labels(rows,field):
+        return '، '.join(sorted({' '.join(str(r.get(field) or '').split()) for r in rows if r.get(field)}))
+    cart=entry.get('add_to_cart') or {};prices=entry['prices']
+    return {'regular_price':prices.get('regular_price'),'sale_price':prices.get('sale_price'),'on_sale':entry.get('on_sale'),
+            'parent_id':product.get('id'),'product_type':product.get('type'),
+            'product_description':' '.join(plain_text(product.get('description')).split()),
+            'rating':product.get('average_rating'),'reviews':product.get('review_count'),
+            'purchasable':entry.get('is_purchasable'),'backorder':entry.get('is_on_backorder'),
+            'remaining':entry.get('low_stock_remaining'),'single':entry.get('sold_individually'),'sku':entry.get('sku') or '',
+            'limits':' / '.join(str(cart.get(k,'—')) for k in ('minimum','maximum')),'multiple':cart.get('multiple_of'),
+            'images':'، '.join(str(im.get('src','')).split('?')[0] for im in (entry.get('images') or product.get('images') or [])),
+            'categories':labels(product.get('categories',[]),'name'),'brands':labels(product.get('brands',[]),'name'),
+            'tags':labels(product.get('tags',[]),'name'),'attributes':labels((variant or {}).get('attributes',[]),'value')}
 
 
 class PlainText(HTMLParser):
@@ -89,12 +114,15 @@ def catalogue_rows(snapshot):
                 'plan_name': label[:80],
                 'family_name': html.unescape(product['name']),
                 'family_summary': plain_text(product.get('short_description')),
+                'public_details':prem_details(product,entry,variation),
             })
     for entry in snapshot['denapanel']['services']:
         cells = entry['cells']
-        price_match = re.fullmatch(r'(\d+|\d{1,3}(?:,\d{3})+)\s*تومان',
-                                   cells.get(DENA_PRICE_COLUMN, '').replace('٬', ','))
-        limits_match = re.fullmatch(r'([\d,]+)/([\d,]+)', cells.get('حداقل/حداکثر', ''))
+        columns=[(n,v) for k,v in cells.items() if (n:=dena_basis(k))]
+        if len(columns)!=1:raise ValueError('Missing or ambiguous Dena price basis')
+        basis,quoted=columns[0]
+        price_match = re.fullmatch(r'(\d+|\d{1,3}(?:,\d{3})+)\s*تومان',quoted.translate(DIGITS))
+        limits_match = re.fullmatch(r'([\d,]+)/([\d,]+)', cells.get('حداقل/حداکثر', '').translate(DIGITS))
         if not price_match or not limits_match:
             raise ValueError('Invalid Dena service price or limits: ' + entry['id'])
         maximum, minimum = (int(value.replace(',', '')) for value in limits_match.groups())
@@ -107,11 +135,13 @@ def catalogue_rows(snapshot):
         result.append({
             'source': 'denapanel', 'external_id': entry['id'],
             'category': entry.get('category_name') or 'خدمات تلگرام ' + entry['category_id'],
-            'name': entry['name'], 'price': price, 'price_per': DENA_PRICE_PER,
+            'name': entry['name'], 'price': price, 'price_per': basis,
             'min_order': minimum, 'max_order': maximum, 'url': url, 'item_url': url,
             'available': entry.get('status') == '1',
             'description': plain_text(entry.get('description')),
             'platform': 'telegram', 'plan_name': '',
+            'public_details':{'category_id':str(entry['category_id']),
+                              'eta':next((v for k,v in cells.items() if k.startswith('زمان تقریبی')),'')},
         })
     keys = [(row['source'], row['external_id']) for row in result]
     if len(keys) != len(set(keys)):

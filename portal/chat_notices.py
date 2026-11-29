@@ -86,7 +86,15 @@ def email_content(row):
     op=row.operation
     if op.topic=='price_review':
         from .review_queue import batch_url
-        return (op.summary+'\nفهرست مقایسهٔ قیمت‌ها را در پنل ببینید. نسخهٔ جدولی گزارش‌های موجود نیز به ایمیل پیوست می‌شود.',batch_url(op.reference),'مقایسهٔ قیمت‌ها')
+        from .catalog_changes import changed_title,field_rows
+        from .models import SourceChange
+        changes=SourceChange.objects.filter(batch_id=int(op.reference)).exclude(notice='').order_by('pk')
+        lines=[op.summary]
+        for e in changes[:5]:
+            lines.append(e.label[:80]+' · '+changed_title(e,alert=True))
+            lines.extend(f'{label}: {a[:80]} ← {b[:80]}' for label,a,b in field_rows(e,alert=True)[:4])
+        lines.append('جزئیات تغییرات در فایل پیوست و پنل مدیریت در دسترس است.')
+        return ('\n'.join(lines),batch_url(op.reference),'مشاهدهٔ تغییرات')
     if op.topic in ('incoming_ticket','incoming_receipt','lottery_warning'):
         import re
         bot=settings.BOT_CONFIG.get('telegram',{}).get('bot_username','DawnPanel_Bot')
@@ -117,7 +125,7 @@ def dispatch_email(limit=20):
             attachment=None
             if row.topic=='price_review':
                 from .review_queue import email_sheet
-                attachment=email_sheet(row.operation.reference)
+                attachment=email_sheet(row.operation.reference,notified_only=True)
             ok=send_chat_email(pref.chat_email,body,subject=TOPICS[row.topic]+' | دان‌پنل',url=url,button=button,
                 attachment=attachment,
                 headers={'Message-ID':f'<chat-notice-{row.pk}@dawnpanel.ir>','Auto-Submitted':'auto-generated'})

@@ -5,7 +5,7 @@ from html.parser import HTMLParser
 
 import requests
 
-from .source_catalog import catalogue_rows, DENA_PRICE_COLUMN
+from .source_catalog import catalogue_rows, dena_basis
 from .source_links import product_page
 
 
@@ -74,7 +74,7 @@ class DenaTable(HTMLParser):
             }
         elif self.row is not None and tag == 'td':
             self.cell = attrs.get('data-title', '')
-            if self.cell == DENA_PRICE_COLUMN and self.cell in self.row['cells']:
+            if dena_basis(self.cell) and self.cell in self.row['cells']:
                 raise SupplierError('ستون قیمت سرویس دناپنل تکراری است.')
             self.row['cells'][self.cell] = ''
         elif self.row is not None and tag == 'a':

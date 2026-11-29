@@ -5,8 +5,26 @@ unmapped ones. The report opens on supplier price/unit changes, arrivals, remova
 and stock transitions. Its first scan uses known mappings for comparison and labels
 previously unknown entries as discoveries. A missing ID is not an out-of-stock
 quote. Targeted checks and failed fetches do not replace the full-feed snapshot.
-Catalog changes do not create, delete or reprice merchant products. The complete
-monitored comparison and existing approval controls remain available separately.
+Each changed ID gets one report entry with **all** changed public offer fields
+and the previous/new values. This includes names, prices, quoted units, stock
+transitions, order limits, plan/category, descriptions and validated source
+page links, plus provider-specific terms such as sales and delivery estimates.
+An ID present but unavailable is distinct from one absent from a successful
+complete feed. A change of external ID is a removal and an addition, not an
+inferred rename. Attributes absent from an older snapshot are baselined once.
+Failed/incomplete scans never imply deletion.
+
+Telegram/email receive one digest per check with new changes, according to
+the recipient's channel settings. Pending proposals, daily freshness renewals,
+repeated identical checks and baseline enrichment do not ring again. A single
+changed ID can carry both a price/pack proposal and informational changes.
+The digest's approval count, buttons, bulk confirmation and mail attachment
+focus on the changed rows. All monitored products and older proposals remain
+available on demand. A quiet Telegram recheck edits the initiating message;
+only that subscriber and that original private delivery can act on the result.
+Targeted checks record only their selected IDs. The next complete check still
+records its full-feed delta, but does not send an already observed transition
+a second time. Monitoring never applies a selling price or rewrites a SKU.
 
 In the private bot `/panel`, **تغییرات منابع** browses report history natively.
 **مدیریت محصولات → لیست محصولات** exposes fixed pre-tax prices and

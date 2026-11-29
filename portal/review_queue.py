@@ -65,7 +65,15 @@ def live_pending(batch=None):
     rows=batch.items if batch is not None else PriceReviewItem.objects
     return rows.filter(batch__ready=True,status='pending',decision='',link__review_status='pending',link__available=True,
                        source=F('link__source'),product_id=F('link__product_id'),observed=F('link__proposed_price'),
-                       observed_at=F('link__observed_at'),observed_at__gte=timezone.now()-timedelta(days=1))
+                        observed_at=F('link__observed_at'),observed_at__gte=timezone.now()-timedelta(days=1))
+
+
+def digest_rows(batch,rows):
+    # Old delivered messages predate field-level deltas; keep their buttons
+    # working. New digest counts, previews, pagination AND bulk writes share scope.
+    if batch.changes.exclude(notice='').exists():
+        return rows.filter(pk__in=batch.changes.filter(notice='quote').values('item_id'))
+    return rows
 
 
 def sale(base,markup):
@@ -87,23 +95,30 @@ def toman_input(value):
     raise ValidationError(f'مبلغ فروش را به تومان، از ۱ تا {fa_number(MAX_TOTAL)} و بدون اعشار وارد کنید.')
 
 
-def email_sheet(pk):
+def email_sheet(pk,*,notified_only=False):
     from .models import SourceChange
+    from .catalog_changes import changed_title,field_rows
     data=io.StringIO();w=csv.writer(data)
     w.writerow(['محصول','منبع','تعداد مبنا','قیمت قبلی منبع','قیمت جدید منبع','فروش هنگام بررسی','فروش پیشنهادی پیش از مالیات','وضعیت','لینک صفحهٔ منبع','مبنای قبلی منبع','مبنای فروش هنگام بررسی','تعداد اعلام‌شدهٔ منبع',
                 'تغییر منبع','شناسهٔ منبع','قیمت در فهرست کامل قبلی','قیمت در فهرست کامل تازه','مبنای فهرست قبلی','مبنای فهرست تازه','موجودی قبلی منبع','موجودی تازهٔ منبع',
                 'منبع دوم هنگام گزارش','شناسهٔ پلن دوم','قیمت اعلام‌شدهٔ دوم','تعداد اعلام‌شدهٔ دوم','موجودی منبع دوم',
-                'زمان مشاهدهٔ منبع دوم','مبنای مقایسه','قیمت اول برای تعداد یکسان','قیمت دوم برای تعداد یکسان','نتیجهٔ مقایسه در گزارش'])
+                'زمان مشاهدهٔ منبع دوم','مبنای مقایسه','قیمت اول برای تعداد یکسان','قیمت دوم برای تعداد یکسان','نتیجهٔ مقایسه در گزارش',
+                'جزئیات تغییرات: قبلی ← تازه'])
     rows=PriceReviewItem.objects.filter(batch_id=int(pk),batch__ready=True).select_related('link')
-    events=list(SourceChange.objects.filter(batch_id=int(pk),batch__ready=True));linked={e.item_id:e for e in events if e.item_id}
+    qs=SourceChange.objects.filter(batch_id=int(pk),batch__ready=True)
+    if notified_only and qs.exclude(notice='').exists():
+        qs=qs.exclude(notice='');rows=rows.filter(pk__in=qs.values('item_id'))
+    events=list(qs);linked={e.item_id:e for e in events if e.item_id}
     if not rows.exists() and not events:return None
     frozen=PriceReviewBatch.objects.values_list('supplier_comparisons',flat=True).get(pk=pk) or {}
     def text(v):return "'"+v if v.lstrip().startswith(('=','+','-','@')) else v
     def delta(e):
         if not e:return ['']*8
         availability={True:'موجود',False:'ناموجود',None:''}
-        return [e.get_kind_display(),text(e.external_id),e.before,e.after,e.old_units,e.new_units,
+        return [changed_title(e,alert=notified_only),text(e.external_id),e.before,e.after,e.old_units,e.new_units,
                 availability[e.was_available],availability[e.available]]
+    def details(e):
+        return '؛ '.join(f'{label}: {a} ← {b}' for label,a,b in field_rows(e,alert=notified_only)) if e else ''
     def comparison(key):
         c=frozen.get(str(key))
         if not c:return ['']*10
@@ -113,10 +128,10 @@ def email_sheet(pk):
     for i in rows.iterator():
         display_row(i);label=' '.join(i.label.split())
         w.writerow([text(label),i.source_label,i.units,i.previous,i.observed,i.sale_before,i.sale_after,i.current_label,i.source_page,
-                    i.previous_units or i.units,i.before_units,i.feed_units or i.units,*delta(linked.get(i.pk)),*comparison(i.link_id)])
+                    i.previous_units or i.units,i.before_units,i.feed_units or i.units,*delta(linked.get(i.pk)),*comparison(i.link_id),details(linked.get(i.pk))])
     for e in events:
         if not e.item_id:w.writerow([text(e.label),NAMES.get(e.source,e.source),e.new_units,e.before,e.after,None,None,
-                                     e.get_kind_display(),e.page_url,e.old_units,None,e.new_units,*delta(e),*comparison(f'e:{e.pk}')])
+                                     e.get_kind_display(),e.page_url,e.old_units,None,e.new_units,*delta(e),*comparison(f'e:{e.pk}'),details(e)])
     return (f'prices-{int(pk)}.csv','\ufeff'+data.getvalue(),'text/csv')
 
 
@@ -137,6 +152,7 @@ def decide(batch_pk,*,item_pk=None,markup=None,fixed_sale=None,reject=False,acto
     batch=PriceReviewBatch.objects.select_for_update().get(pk=batch_pk,ready=True)
     rows=batch.items.select_for_update().filter(decision='')
     rows=rows.filter(pk=item_pk,status__in=('pending',) if reject else ('pending','unchanged')) if item_pk else rows.filter(status='pending')
+    if telegram_id is not None and item_pk is None:rows=digest_rows(batch,rows)
     items=list(rows.order_by('link_id'))
     links=SourceProduct.objects.select_for_update().order_by('pk').in_bulk([r.link_id for r in items])
     products=Product.objects.select_for_update().order_by('pk').in_bulk(sorted({r.product_id for r in items}))
@@ -178,7 +194,7 @@ def decide(batch_pk,*,item_pk=None,markup=None,fixed_sale=None,reject=False,acto
 @require_GET
 def reports(request,site,*,archive=False):
     if not allowed(request,site):raise PermissionDenied
-    ready=PriceReviewBatch.objects.filter(ready=True).order_by('-pk')
+    ready=PriceReviewBatch.objects.filter(ready=True).exclude(kind='refresh').order_by('-pk')
     latest=ready.first()
     older=ready.filter(pk__lt=latest.pk) if latest else ready.none()
     page=Paginator(older,15).get_page(request.GET.get('page')) if archive else None
@@ -216,10 +232,11 @@ def report(request,site,pk):
         else:messages.info(request,f'{fa_number(n)} تأیید شد · {fa_number(s)} قدیمی یا متعارض بود.')
         return redirect(request.get_full_path()+(f'#item-{item.pk}' if item else ''))
     from .catalog_changes import overview
-    mode=request.GET.get('show','events' if batch.catalog_sources else 'all');rows=batch.items.all()
+    has_deltas=bool(batch.catalog_sources) or batch.changes.exists()
+    mode=request.GET.get('show','events' if has_deltas else 'all');rows=batch.items.all()
     events=None
     if mode=='pending':rows=live_pending(batch)
-    elif mode in ('events','changed') and batch.catalog_sources:
+    elif mode in ('events','changed') and has_deltas:
         mode='events';events=batch.changes.select_related('item__link')
     elif mode=='changed':
         from django.db.models import Q
@@ -228,6 +245,9 @@ def report(request,site,pk):
     if focus:=request.GET.get('item'):
         if not re.fullmatch('[1-9][0-9]{0,17}',focus):raise PermissionDenied
         rows=batch.items.filter(pk=int(focus));mode='item';events=None
+    elif focus:=request.GET.get('event'):
+        if not re.fullmatch('[1-9][0-9]{0,17}',focus):raise PermissionDenied
+        events=batch.changes.filter(pk=int(focus)).select_related('item__link');mode='events'
     page=Paginator(events if events is not None else rows.select_related('link'),12).get_page(request.GET.get('page'))
     unlinked=[];frozen=batch.supplier_comparisons or {}
     if events is not None:
@@ -248,8 +268,10 @@ def report(request,site,pk):
         i.has_live_mapping=bool(p and i.source==i.link.source and i.product_id==i.link.product_id)
     return render(request,'admin/portal/price_report.html',{**site.each_context(request),'title':'مقایسهٔ قیمت منابع','batch':batch,
         'pending':pending,'page':page,'items':items,'show':mode,'can_edit':write,
-        'summary':overview(batch) if batch.catalog_sources else '','unlinked':unlinked,
-        'in_archive':PriceReviewBatch.objects.filter(ready=True,pk__gt=pk).exists()})
+        'summary':overview(batch) if has_deltas else '','unlinked':unlinked,
+        'new_pending':live_pending(batch).filter(pk__in=batch.changes.filter(notice='quote').values('item_id')).count()
+                      if batch.changes.filter(delta__isnull=False).exists() else None,
+        'in_archive':PriceReviewBatch.objects.filter(ready=True,pk__gt=pk).exclude(kind='refresh').exists()})
 
 
 @require_http_methods(['GET','POST'])

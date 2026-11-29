@@ -41,6 +41,14 @@ class SupplierCatalogueTests(SimpleTestCase):
         with self.assertRaises(ValueError):
             catalogue_rows(snapshot)
 
+    def test_declared_dena_basis_is_read_per_service_and_ambiguous_price_columns_fail_closed(self):
+        sample=self.sample()
+        cells=sample['denapanel']['services'][0]['cells']
+        cells['قیمت هر ۱ عدد']=cells.pop('قیمت هر 1000 عدد')
+        self.assertEqual(catalogue_rows(sample)[1]['price_per'],1)
+        cells['قیمت هر 1000 عدد']='500 تومان'
+        with self.assertRaises(ValueError):catalogue_rows(sample)
+
     def test_variation_stock_and_evidence_are_independent_of_price_and_parent(self):
         snap=self.sample()
         variant=snap['premstore']['variations'][0]

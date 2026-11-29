@@ -553,6 +553,9 @@ class PriceReviewBatch(models.Model):
     ready=models.BooleanField(default=False)
     catalog_sources=models.JSONField(default=dict,null=True,editable=False)
     supplier_comparisons=models.JSONField(null=True,editable=False)
+    # An unchanged recheck replies by editing the requesting admin's original
+    # message. The original delivery must still authorize every callback.
+    reply_binding=models.JSONField(null=True,editable=False)
     class Meta:
         default_permissions=()
 
@@ -612,12 +615,16 @@ class SupplierPlanPair(models.Model):
 
 class SourceChange(models.Model):
     KINDS=[('price','تغییر قیمت'),('added','اضافه به منبع'),('removed','حذف از منبع'),
-           ('availability','تغییر موجودی منبع'),('discovered','تازه شناسایی‌شده')]
+           ('availability','تغییر موجودی منبع'),('discovered','تازه شناسایی‌شده'),
+           ('basis','تغییر تعداد مبنا'),('edited','تغییر مشخصات')]
     batch=models.ForeignKey(PriceReviewBatch,on_delete=models.CASCADE,related_name='changes')
     item=models.ForeignKey(PriceReviewItem,on_delete=models.SET_NULL,null=True)
     source=models.CharField(max_length=30)
     external_id=models.CharField(max_length=80)
     kind=models.CharField(max_length=16,choices=KINDS)
+    delta=models.JSONField(null=True,editable=False)
+    # Empty for history-only changes already observed in a targeted check.
+    notice=models.CharField(max_length=8,blank=True,default='',db_default='',editable=False)
     label=models.CharField(max_length=500)
     before=models.PositiveBigIntegerField(null=True)
     after=models.PositiveBigIntegerField(null=True)
@@ -630,6 +637,16 @@ class SourceChange(models.Model):
         default_permissions=()
         ordering=['source','label','pk']
         constraints=[models.UniqueConstraint(fields=['batch','source','external_id'],name='one_catalog_delta_per_id')]
+
+    @property
+    def field_rows(self):
+        from .catalog_changes import field_rows
+        return field_rows(self)
+
+    @property
+    def alert_rows(self):
+        from .catalog_changes import field_rows
+        return field_rows(self,alert=True) if self.delta and 'latest' in self.delta else []
 
 
 class ProductInventory(models.Model):

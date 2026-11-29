@@ -104,6 +104,131 @@ class PriceSyncTests(TransactionTestCase):
         self.assertTrue(result['unchanged_catalog']);self.assertEqual(OperationNotice.objects.filter(topic='price_review').count(),1)
         self.assertTrue(apply_proposal(self.link.pk,expected_observed_at=observed))
 
+    def _due(self):
+        SourceSyncSettings.objects.filter(pk=self.config.pk).update(enabled=True,last_attempt=timezone.now()-timedelta(days=1))
+        with patch('portal.price_sync.fetch_catalogue',return_value=self.rows):
+            return sync_source('premstore',due_only=True)
+
+    @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71,72]}})
+    def test_mixed_report_only_pushes_and_can_bulk_approve_new_quote_not_unrelated_pending(self):
+        import csv,io
+        from .models import NoticePreference,OperationNotice,OrderDelivery,ChatEmailDelivery,PriceReviewBatch
+        from .telegram_reviews import telegram_digest,telegram_action
+        from .review_queue import email_sheet
+        NoticePreference.objects.create(recipient=72,enabled=[],chat_email='dry-run@example.com',email_topics=['price_review'])
+        p=Product.objects.create(name='Other plan',price=700,category=self.category)
+        SourceProduct.objects.create(product_id=p.pk,source='premstore',external_id='12',last_price=700,available=True)
+        self.rows[0]['name']='Original supplier plan'
+        self.rows.append(dict(self.rows[0],external_id='12',name='Other plan',price=700))
+        first=self.fetch()['review_batch'];self.link.refresh_from_db();stamp=self.link.observed_at
+        notices=OperationNotice.objects.filter(topic='price_review')
+        self.assertEqual(notices.count(),1)
+        self.assertEqual(self._due(),{'skipped':True,'unchanged_catalog':True})
+        self.rows[1].update(price=800)
+        second=self._due()['review_batch']
+        self.link.refresh_from_db();self.assertEqual(self.link.observed_at,stamp)
+        msg=telegram_digest(second)
+        self.assertNotIn('Original supplier plan',msg['text']);self.assertIn('۱ پیشنهاد قیمت منتظر تأیید',msg['text'])
+        self.assertEqual([r[0] for r in list(csv.reader(io.StringIO(email_sheet(second,notified_only=True)[1])))[1:]],['Other plan'])
+        self.assertEqual(list(OrderDelivery.objects.filter(operation__reference=str(second)).values_list('recipient',flat=True)),[71])
+        self.assertEqual(list(ChatEmailDelivery.objects.filter(operation__reference=str(second)).values_list('recipient',flat=True)),[72])
+        OrderDelivery.objects.filter(operation__reference=str(second)).update(state='sent',message_id=52)
+        telegram_action(71,71,'private',52,f'pr:{second}:1:all:0')
+        self.link.refresh_from_db();p.refresh_from_db();self.product.refresh_from_db()
+        self.assertEqual((p.price,self.link.proposed_price,self.product.price),(800,1100,1000))
+        # Age, applied state, a manual check and a still-open proposal are NOT changes.
+        SourceProduct.objects.filter(pk=self.link.pk).update(observed_at=timezone.now()-timedelta(days=2))
+        quiet=PriceReviewBatch.objects.get(pk=self._due()['review_batch']);self.assertEqual(quiet.kind,'refresh')
+        self.assertEqual(self.fetch()['new_changes'],0)
+        self.assertEqual(set(notices.values_list('reference',flat=True)),{str(first),str(second)})
+
+    @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71]}})
+    def test_multi_field_delta_is_one_notice_with_before_after_on_web_private_bot_and_csv(self):
+        from .models import OperationNotice,PriceReviewBatch
+        from .review_queue import email_sheet
+        from .telegram_reviews import requested_changes,telegram_digest
+        self._tools_staff('view_product','view_sourceproduct')
+        self.rows[0].update(name='Old title',price=1000,min_order=1,max_order=2,url='/product/old/',
+            category='Games',description='old notes',plan_name='Basic',public_details={'purchasable':True})
+        self.fetch();notices=OperationNotice.objects.filter(topic='price_review');self.assertFalse(notices.exists())
+        self.rows[0].update(name='<New plan>',price=1255,price_per=1000,min_order=3,max_order=6,available=False,
+            url='/product/new/',category='Apps',description='new notes',plan_name='Annual',public_details={'purchasable':False})
+        result=self._due();self.assertEqual((result['changes'],result['new_changes'],result['applied']),(1,1,0))
+        batch=PriceReviewBatch.objects.get(pk=result['review_batch']);e=batch.changes.get()
+        page=self.client.get(f'/admin/prices/reviews/{batch.pk}/')
+        msg=requested_changes(71,f'cd:{batch.pk}:1:{e.pk}')['text']
+        csv=email_sheet(batch.pk,notified_only=True)[1]
+        for old,new in [('Old title','<New plan>'),('Games','Apps'),('old notes','new notes'),('Basic','Annual'),
+                        ('هر ۱ عدد','هر ۱٬۰۰۰ عدد'),('۱٬۰۰۰ تومان','۱٬۲۵۵ تومان'),('موجود','ناموجود')]:
+            for t in (old,new):
+                display=t.replace('<','&lt;').replace('>','&gt;')
+                self.assertContains(page,display);self.assertIn(display,msg);self.assertIn(t,csv)
+        self.assertIn('حداقل سفارش',msg);self.assertIn('حداکثر سفارش',msg);self.assertIn('لینک پلن',msg)
+        self.assertNotIn(':approveh:',str(telegram_digest(batch.pk)))
+        self.assertEqual(notices.count(),1)
+        # Out of stock -> absent -> returned -> available are distinct events.
+        saved=self.rows.pop();self.rows.append(dict(saved,external_id='99',name='Other',available=True))
+        removed=PriceReviewBatch.objects.get(pk=self._due()['review_batch'])
+        self.assertEqual(removed.changes.get(external_id='11').kind,'removed')
+        self.rows.append(saved)
+        added=PriceReviewBatch.objects.get(pk=self._due()['review_batch'])
+        self.assertEqual(added.changes.get(external_id='11').kind,'added')
+        saved['available']=True
+        stock=PriceReviewBatch.objects.get(pk=self._due()['review_batch']).changes.get()
+        self.assertEqual(stock.field_rows,[('موجودی','ناموجود','موجود')])
+        self.assertEqual(self.fetch()['new_changes'],0)
+
+    def test_old_snapshot_is_enriched_silently_but_real_limits_and_basis_changes_are_reported(self):
+        from .models import SupplierCatalogSnapshot,OperationNotice,PriceReviewBatch
+        self.rows[0].update(name='Test plan',price=1000,min_order=1,max_order=100,url='/product/test/',description='First description')
+        old=['Test plan',1000,1,True,'https://premstore.ir/product/test/']
+        SupplierCatalogSnapshot.objects.create(source='premstore',entries={'11':old})
+        self.assertEqual(self._due()['new_changes'],0)
+        self.assertFalse(OperationNotice.objects.filter(topic='price_review').exists())
+        self.rows[0].update(min_order=20,max_order=30)
+        e=PriceReviewBatch.objects.get(pk=self._due()['review_batch']).changes.get()
+        self.assertEqual(e.delta['fields'],{'minimum':[1,20],'maximum':[100,30]})
+        self.rows[0]['price_per']=1000
+        e=PriceReviewBatch.objects.get(pk=self._due()['review_batch']).changes.get()
+        self.assertEqual((e.kind,e.field_rows),('basis',[('قیمت به‌ازای','هر ۱ عدد','هر ۱٬۰۰۰ عدد')]))
+
+    def test_target_then_full_deduplicates_the_push_not_the_full_feed_history_and_detects_reversions(self):
+        from .models import OperationNotice,PriceReviewBatch,SupplierCatalogSnapshot
+        from .catalog_changes import field_rows
+        def targeted():
+            with patch('portal.price_sync.fetch_catalogue',return_value=self.rows):
+                return sync_source('premstore',link_ids=[self.link.pk])
+        self.rows[0]['price']=1000;self.fetch()
+        self.rows[0]['price']=1200
+        self.assertEqual(targeted()['new_changes'],1);self.assertEqual(targeted()['new_changes'],0)
+        self.assertEqual(SupplierCatalogSnapshot.objects.get(pk='premstore').entries['11'][1],1000)
+        r=self._due();self.assertEqual((r['changes'],r['new_changes']),(1,0))
+        self.assertEqual(PriceReviewBatch.objects.get(pk=r['review_batch']).changes.get().before,1000)
+        self.rows[0]['price']=1500;targeted()
+        self.rows[0]['price']=1600
+        e=PriceReviewBatch.objects.get(pk=self._due()['review_batch']).changes.get()
+        self.assertEqual(e.before,1200);self.assertEqual(field_rows(e,alert=True),[('قیمت منبع','۱٬۵۰۰ تومان','۱٬۶۰۰ تومان')])
+        self.rows[0]['price']=1100;targeted();self.rows[0]['price']=1600
+        self.assertEqual(self._due()['new_changes'],1)
+        self.assertEqual(OperationNotice.objects.filter(topic='price_review').count(),5)
+        self.assertEqual(self.fetch()['new_changes'],0)
+
+    @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71,81]}})
+    def test_quiet_private_recheck_edits_the_message_and_only_the_requester_can_act_on_it(self):
+        from .models import PriceReviewBatch,OrderDelivery,OperationNotice
+        from .telegram_reviews import telegram_action
+        from django.core.exceptions import PermissionDenied
+        b=PriceReviewBatch.objects.get(pk=self.fetch()['review_batch']);i=b.items.get()
+        OrderDelivery.objects.filter(operation__reference=str(b.pk)).update(state='sent',message_id=45)
+        with patch('portal.price_sync.fetch_catalogue',return_value=self.rows):
+            card=telegram_action(71,71,'private',45,f'pr:{b.pk}:1:recheckh:{i.pk}')
+        self.assertIn('منبع تغییری نکرده است',card['text'])
+        self.assertEqual(OperationNotice.objects.filter(topic='price_review').count(),1)
+        cb=next(k['callback_data'] for row in card['reply_markup']['inline_keyboard'] for k in row if ':approve' in k.get('callback_data',''))
+        for args in [(81,81,'private',45),(71,71,'private',46),(71,-100,'supergroup',45)]:
+            with self.assertRaises(PermissionDenied):telegram_action(*args,cb)
+        self.assertIn('تأیید شد',telegram_action(71,71,'private',45,cb)['text'])
+
     def test_legacy_automatic_setting_cannot_write_a_price(self):
         self.config.enabled=True
         self.config.require_approval=False

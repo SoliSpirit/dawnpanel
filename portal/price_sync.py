@@ -11,7 +11,7 @@ from .notice_topics import subscribers
 from .services import BusinessError
 from .supplier_clients import fetch_catalogue,SupplierError
 from .source_links import product_page
-from .catalog_changes import catalog_entry,catalog_entries,prior_mappings,record_changes
+from .catalog_changes import catalog_entries,mapped_entry,plan_changes,prior_mappings,record_changes
 from .models import SupplierCatalogSnapshot
 
 
@@ -93,12 +93,15 @@ def finish_batch(batch):
         return
     from .supplier_compare import freeze_comparisons
     batch.supplier_comparisons=freeze_comparisons(batch)
-    batch.ready=True;batch.save(update_fields=['ready','supplier_comparisons'])
-    pending=batch.items.filter(status='pending').count()
-    changed=batch.changes.count()
-    if batch.catalog_sources and batch.kind=='scheduled' and not (changed or pending or any(
-            s['baseline'] for s in batch.catalog_sources.values())):return
-    summary=(f'{changed} تغییر در فهرست منابع؛ ' if batch.catalog_sources else '')+f'{pending} پیشنهاد قیمت منتظر تأیید.'
+    if batch.kind=='scheduled' and not batch.changes.exists():batch.kind='refresh'
+    batch.ready=True;batch.save(update_fields=['ready','supplier_comparisons','kind'])
+    # A ready report is available on demand. Only an actual new supplier
+    # transition creates an outbox event (which also triggers email fan-out).
+    alerts=batch.changes.exclude(notice='')
+    changed=alerts.count()
+    if not changed:return
+    proposals=alerts.filter(notice='quote',item__status='pending').count()
+    summary=f'تغییر در {changed} محصول منبع؛ {proposals} پیشنهاد قیمت تازه.'
     op=OperationNotice.objects.create(topic='price_review',origin='system',summary=summary,
                                    reference=str(batch.pk),prepared=True)
     OrderDelivery.objects.bulk_create([OrderDelivery(operation=op,recipient=key,due_at=timezone.now()) for key in subscribers('price_review')])
@@ -158,12 +161,25 @@ def sync_source(source, *, due_only=False, actor=None, link_ids=None, deadline=N
             if recheck_item is not None and (telegram_admin_id not in subscribers('price_review') or not same_observation()):
                 raise BusinessError('وضعیت محصول یا دسترسی بررسی تغییر کرده است.')
             products = Product.objects.select_related('sale_override').in_bulk([link.product_id for link in links])
+            snapshot=SupplierCatalogSnapshot.objects.filter(source=source).first()
+            prior=snapshot.entries if snapshot else prior_mappings(source)
+            current=catalog_entries(source,rows if not targeted else [
+                indexed[l.external_id] for l in links if l.external_id in indexed])
+            keys=({l.external_id for l in links} if targeted else current.keys()|prior.keys())
+            # A full scan can cover a paused mapping previously checked on demand.
+            # Its newer targeted observation affects only the notification diff.
+            targets=SourceProduct.objects.filter(source=source,target_quote__isnull=False)
+            if config.last_success:targets=targets.filter(observed_at__gt=config.last_success)
+            if targeted:targets=targets.filter(pk__in=link_ids)
+            recent=dict(targets.values_list('external_id','target_quote'))
+            if not targeted:keys=keys|recent.keys()
+            if not snapshot:
+                for l in links:
+                    if l.review_status=='missing' or targeted:recent.setdefault(l.external_id,mapped_entry(l))
+            changes=plan_changes(keys,current,prior,recent,first=snapshot is None,full=not targeted)
+            changed_keys={c[0] for c in changes if c[-1]}
             if not targeted:
-                snapshot=SupplierCatalogSnapshot.objects.filter(source=source).first()
-                prior=snapshot.entries if snapshot else prior_mappings(source)
-                current=catalog_entries(source,rows)
-                if (due_only and snapshot and prior.keys()==current.keys() and all(v[:5]==prior[k][:5] for k,v in current.items())
-                        and all(observation_current(link,indexed.get(link.external_id),
+                if (due_only and snapshot and not changes and all(observation_current(link,indexed.get(link.external_id),
                         products.get(link.product_id),observed) for link in links)):
                     if prior!=current:SupplierCatalogSnapshot.objects.filter(pk=source).update(entries=current)
                     SourceSyncSettings.objects.filter(pk=config.pk).update(running_until=None,last_success=observed,last_error='')
@@ -177,9 +193,13 @@ def sync_source(source, *, due_only=False, actor=None, link_ids=None, deadline=N
                 previous_units=link.observed_units if previous is not None else None
                 feed_units=row['price_per'] if row else None
                 units=(link.pack_override or feed_units) if row else None
+                # An unrelated change in the same feed must not retire the
+                # still-fresh approval button on an earlier changed product.
+                stamp=link.observed_at if (due_only and link.external_id not in changed_keys and
+                    observation_current(link,row,product,observed)) else observed
                 link.proposed_price = None
-                link.observed_at = link.updated_at = observed
-                link.target_quote = (catalog_entry(source,row) if row else []) if targeted else None
+                link.observed_at=stamp;link.updated_at=observed
+                link.target_quote = current.get(link.external_id,[]) if targeted else None
                 link.available = bool(row and row['available'])
                 if row:
                     # Even an out-of-stock plan can have a freshly quoted price.
@@ -216,7 +236,7 @@ def sync_source(source, *, due_only=False, actor=None, link_ids=None, deadline=N
                     link.price_baseline.update(feed_price_per=str(feed_units),source_price_per=str(units))
                 status=link.review_status
                 items.append(PriceReviewItem(batch=report,link=link,product_id=link.product_id,source=source,
-                    label=product.name if product else f'محصول #{link.product_id}',observed_at=observed,
+                    label=product.name if product else f'محصول #{link.product_id}',observed_at=stamp,
                     units=units,feed_units=feed_units,previous_units=previous_units,sale_units=product.price_per if product else None,
                     previous=previous,observed=row['price'] if row else None,
                     base=product.price if product and product.price_currency=='TOMAN' and product.price_amount is None else None,
@@ -225,9 +245,10 @@ def sync_source(source, *, due_only=False, actor=None, link_ids=None, deadline=N
             SourceProduct.objects.bulk_update(links, ['proposed_price','observed_at','updated_at','available',
                 'last_price','item_url','review_status','price_baseline','target_quote'],batch_size=100)
             PriceReviewItem.objects.bulk_create(items,batch_size=150)
-            delta_count=0 if targeted else record_changes(source,current,report,snapshot,prior)
+            record_changes(source,current,report,changes,full=not targeted,first=snapshot is None)
             result={'received':len(rows),'checked':len(links),'available':present,'unavailable':sold_out,
-                    'missing':missing,'pending':pending,'applied':0,'review_batch':report.pk,'changes':delta_count}
+                    'missing':missing,'pending':pending,'applied':0,'review_batch':report.pk,'changes':len(changes),
+                    'new_changes':sum(bool(c[-1]) for c in changes)}
             SourceSyncSettings.objects.filter(source=source,running_until=lease).update(running_until=None,
                 **({} if targeted else {'last_success':timezone.now(),'last_error':''}))
             Audit.objects.create(actor=actor,action='source.price.recheck' if targeted else 'source.price.fetch',
