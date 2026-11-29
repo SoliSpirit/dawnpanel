@@ -11,7 +11,7 @@ from .notice_topics import subscribers
 from .services import BusinessError
 from .supplier_clients import fetch_catalogue,SupplierError
 from .source_links import product_page
-from .catalog_changes import catalog_entries,prior_mappings,record_changes
+from .catalog_changes import catalog_entry,catalog_entries,prior_mappings,record_changes
 from .models import SupplierCatalogSnapshot
 
 
@@ -91,7 +91,9 @@ def finish_batch(batch):
     if not n and not batch.catalog_sources:
         batch.delete()
         return
-    batch.ready=True;batch.save(update_fields=['ready'])
+    from .supplier_compare import freeze_comparisons
+    batch.supplier_comparisons=freeze_comparisons(batch)
+    batch.ready=True;batch.save(update_fields=['ready','supplier_comparisons'])
     pending=batch.items.filter(status='pending').count()
     changed=batch.changes.count()
     if batch.catalog_sources and batch.kind=='scheduled' and not (changed or pending or any(
@@ -160,8 +162,10 @@ def sync_source(source, *, due_only=False, actor=None, link_ids=None, deadline=N
                 snapshot=SupplierCatalogSnapshot.objects.filter(source=source).first()
                 prior=snapshot.entries if snapshot else prior_mappings(source)
                 current=catalog_entries(source,rows)
-                if (due_only and snapshot and prior==current and all(observation_current(link,indexed.get(link.external_id),
+                if (due_only and snapshot and prior.keys()==current.keys() and all(v[:5]==prior[k][:5] for k,v in current.items())
+                        and all(observation_current(link,indexed.get(link.external_id),
                         products.get(link.product_id),observed) for link in links)):
+                    if prior!=current:SupplierCatalogSnapshot.objects.filter(pk=source).update(entries=current)
                     SourceSyncSettings.objects.filter(pk=config.pk).update(running_until=None,last_success=observed,last_error='')
                     return {'skipped':True,'unchanged_catalog':True}
             report=batch or PriceReviewBatch.objects.create(kind='recheck' if recheck_item is not None else ('scheduled' if due_only else 'manual'))
@@ -175,6 +179,7 @@ def sync_source(source, *, due_only=False, actor=None, link_ids=None, deadline=N
                 units=(link.pack_override or feed_units) if row else None
                 link.proposed_price = None
                 link.observed_at = link.updated_at = observed
+                link.target_quote = (catalog_entry(source,row) if row else []) if targeted else None
                 link.available = bool(row and row['available'])
                 if row:
                     # Even an out-of-stock plan can have a freshly quoted price.
@@ -218,7 +223,7 @@ def sync_source(source, *, due_only=False, actor=None, link_ids=None, deadline=N
                     markup=product.product_profit_percent if product else None,fixed_before=product.fixed_sale if product else None,status=status,
                     rank=0 if status=='pending' else (2 if status=='unchanged' else 1)))
             SourceProduct.objects.bulk_update(links, ['proposed_price','observed_at','updated_at','available',
-                'last_price','item_url','review_status','price_baseline'],batch_size=100)
+                'last_price','item_url','review_status','price_baseline','target_quote'],batch_size=100)
             PriceReviewItem.objects.bulk_create(items,batch_size=150)
             delta_count=0 if targeted else record_changes(source,current,report,snapshot,prior)
             result={'received':len(rows),'checked':len(links),'available':present,'unavailable':sold_out,

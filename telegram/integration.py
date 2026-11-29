@@ -49,6 +49,12 @@ def catalog_changes_view(user,raw):
     finally:close_old_connections()
 
 
+def catalog_suppliers(pk,uid,chat,kind):
+    from portal.telegram_reviews import current_suppliers
+    try:return current_suppliers(pk,uid,chat,kind)
+    finally:close_old_connections()
+
+
 def notice_recipients(topic):
     """Call off the event loop. A settings failure must not disclose a muted message."""
     import logging

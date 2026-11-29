@@ -17,6 +17,38 @@ Admin product pages use the same price/inventory controls. **مدیریت کام
 تلگرام** opens the existing staff dashboard as a Telegram Web App using the web
 session/OTP and existing staff permissions.
 
+### Comparing the two suppliers
+
+**مقایسهٔ منابع** (`/admin/prices/suppliers/`) lists reviewed cross-supplier
+offers. The primary supplier column in Products, the product editor, price
+reviews and the private Telegram product card all lead to the comparison.
+To add a pair, open a product's primary supplier, search the other full
+catalogue by plan name or ID, check tier, term and delivery, and confirm.
+An offer need not have a merchant SKU. A pair is symmetric, keyed by the two
+supplier IDs; it doesn't merge products, redirect orders, affect availability,
+change the approval source or price either checkout. Matching normalized
+titles only produces suggestions. A changed supplier title requires review.
+
+Quotes show each source's raw toman amount, advertised pack, stock, evidence
+URL and check time. The later of the full scan and that ID's targeted check
+wins. Failed, undated, missing, out-of-stock and >24h old evidence is not
+ranked. Fresh comparable rates are scaled with integer arithmetic to the
+least common multiple of the two pack sizes. A common pack is a rate
+comparison, not necessarily an order within both suppliers' own limits.
+The two optional basis fields on the comparison page affect only the
+comparison. Otherwise it uses the source SKU's pack override, then the
+published denominator. An explicit comparison basis needs review if the
+published denominator changes.
+
+Migration 0025 recognizes three inspected Telegram Premium username gifts
+when those exact IDs, complete plan titles and pack sizes are present:
+Dena 789/790/792 ↔ Premstore 291/292/293 (3/6/12 months). Dena labels the
+column per 1,000 but allows exactly one gift per order. The pair displays the
+raw amounts and a conditional one-gift comparison until an operator confirms
+the effective basis. No merchant price or existing pack is altered.
+Newly closed reports freeze comparison evidence for paired entries. Older
+reports may link to today's comparison but do not retroactively acquire it.
+
 ## Product photos and Telegram visibility
 
 The website uses full-width, wordless product illustrations. Local 480w and

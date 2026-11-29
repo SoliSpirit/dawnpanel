@@ -41,12 +41,14 @@ class DawnAdminSite(AdminSite):
 
     def get_urls(self):
         from django.urls import path
-        from . import admin_desk as desk, chat, finance, review_queue,pack_basis,merchant_catalog
+        from . import admin_desk as desk, chat, finance, review_queue,pack_basis,merchant_catalog,admin_supplier_compare
         def workspace(fn,**kwargs):return self.admin_view(partial(fn,site=self,**kwargs))
         return [path('order-alerts/',self.admin_view(self.order_alerts),name='order_alerts'),
             path('prices/reviews/',workspace(review_queue.reports),name='price_reports'),
             path('prices/reviews/archive/',workspace(review_queue.reports,archive=True),name='price_reports_archive'),
             path('prices/packs/<int:pk>/',workspace(pack_basis.pack_editor),name='pack_editor'),
+            path('prices/suppliers/',workspace(admin_supplier_compare.index),name='supplier_pairs'),
+            path('prices/suppliers/<int:pk>/',workspace(admin_supplier_compare.details),name='supplier_comparison'),
             path('catalog/<int:pk>/<str:field>/',workspace(merchant_catalog.product_controls),name='product_controls'),
             path('prices/reviews/<int:pk>/',workspace(review_queue.report),name='price_review'),
             path('prices/reviews/<int:pk>/items/<int:item_pk>/price/',workspace(review_queue.current_price),name='current_sale_price'),

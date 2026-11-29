@@ -67,6 +67,11 @@ class ProductAdmin(PriceToolsAdminMixin,StateListMixin,AuditedAdmin):
             link=source_admin.get_queryset(request).filter(product_id=obj.pk).first()
             if link and source_admin.has_view_or_change_permission(request,link):
                 context['pricing_source']=link
+                from .admin_supplier_compare import panel_data
+                if link.source in ('denapanel','premstore'):
+                    context['supplier_comparison']=panel_data(request,self.admin_site,link)
+            elif not getattr(obj,'_has_source',True):
+                context['no_primary_source']=True
         if obj and obj.pk in (*PREMSTORE_EQUIVALENTS,31):
             from .store_catalog import families
             context['web_equivalent']=next((p for family in families() for p in family.plans
@@ -122,10 +127,24 @@ class ProductAdmin(PriceToolsAdminMixin,StateListMixin,AuditedAdmin):
     def tax_label(self,obj):
         return f'{obj.tax_percent:g}٪' if obj.tax_percent else 'بدون مالیات'
     def get_queryset(self,request):
-        from django.db.models import Exists,OuterRef,Q
-        return super().get_queryset(request).select_related('category','tax_policy','sale_override').annotate(
+        from django.db.models import Exists,OuterRef,Q,Subquery
+        qs=super().get_queryset(request).select_related('category','tax_policy','sale_override').annotate(
             _has_source=Exists(SourceProduct.objects.filter(product_id=OuterRef('pk')))
         ).alias(_web_enabled=Q(show_on_website=True) & Product.web_eligible())
+        sa=self.admin_site.get_model_admin(SourceProduct)
+        if sa.has_view_or_change_permission(request):
+            qs=qs.annotate(_supplier=Subquery(sa.get_queryset(request).filter(product_id=OuterRef('pk')).values('source')[:1]))
+        return qs
+    def get_list_display(self,request):
+        cols=list(super().get_list_display(request))
+        if '_popup' not in request.GET and self.admin_site.get_model_admin(SourceProduct).has_view_or_change_permission(request):
+            cols.insert(1,'primary_supplier')
+        return cols
+    @admin.display(description='منبع اصلی',ordering='_supplier')
+    def primary_supplier(self,obj):
+        from .supplier_compare import SOURCES
+        if not obj._supplier:return '—' if obj._has_source else 'بدون منبع متصل'
+        return format_html('<a href="{}">{}</a>',reverse('admin:supplier_comparison',args=[obj.pk]),SOURCES.get(obj._supplier,obj._supplier))
     def state_block(self,obj,field):
         if field=='show_on_website' and (reason:=obj.web_publication_error()):
             return ('فقط ربات' if obj.platform=='telegram' else 'نیازمند منبع',reason)
@@ -279,6 +298,17 @@ class SourceProductAdmin(SourceApprovalMixin,PriceToolsAdminMixin,StateListMixin
             'proposed_price','review_status','available','observed_at']
     readonly_fields=[field for field in fields if field not in {'sync_enabled','family_name','family_summary'}]
     actions=['recheck_selected','set_profit','approve_prices','reject_prices']
+
+    def get_list_display(self,request):
+        from .review_queue import allowed
+        cols=super().get_list_display(request)
+        if '_popup' not in request.GET and allowed(request,self.admin_site):
+            return [*cols,'compare_suppliers']
+        return cols
+
+    @admin.display(description='تأمین‌کنندگان')
+    def compare_suppliers(self,obj):
+        return format_html('<a href="{}">مقایسهٔ منابع</a>',reverse('admin:supplier_comparison',args=[obj.product_id]))
 
     @admin.display(description='نتیجهٔ بررسی',ordering='review_status')
     def observation(self,obj):

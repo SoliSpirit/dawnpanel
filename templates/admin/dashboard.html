@@ -74,6 +74,7 @@
       {% if perms.portal.view_siteissue or perms.portal.change_siteissue %}<a href="{% url 'admin:portal_siteissue_changelist' %}">{% icon 'alert' %} خطاهای سایت</a>{% endif %}
       {% if perms.portal.view_product %}<a href="{% url 'admin:portal_product_changelist' %}">{% icon 'box' %} محصولات و مالیات</a>{% endif %}
       {% if perms.portal.view_sourcesyncsettings %}<a href="{% url 'admin:portal_sourcesyncsettings_changelist' %}">{% icon 'sliders' %} تنظیمات قیمت منابع</a>{% endif %}
+      {% if perms.portal.view_product or perms.portal.change_product %}{% if perms.portal.view_sourceproduct or perms.portal.change_sourceproduct %}<a href="{% url 'admin:supplier_pairs' %}">{% icon 'transfer' %} مقایسهٔ منابع</a>{% endif %}{% endif %}
       {% if perms.portal.change_order or perms.portal.change_ticket %}<a href="{% url 'admin:requests_desk' %}">{% icon 'inbox' %} رسیدگی به درخواست‌ها <span class="desk-counter" data-desk-count="requests" hidden></span></a>{% endif %}
       {% if perms.portal.change_chatconversation %}<a href="{% url 'admin:chat_desk' %}">{% icon 'chat' %} گفتگوی آنلاین <span class="desk-counter" data-desk-count="chat" hidden></span></a>{% endif %}
       {% if perms.portal.view_order and perms.portal.view_financial_report %}<a href="{% url 'admin:finance_report' %}">{% icon 'plot' %} گزارش مالی خریدها</a>{% endif %}

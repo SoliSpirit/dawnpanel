@@ -15,14 +15,15 @@ def prior_mappings(source):
             for x in SourceProduct.objects.filter(source=source).exclude(review_status='missing') if x.last_price and x.feed_units}
 
 
+def catalog_entry(source,row):
+    key=str(row['external_id'])
+    name=' '.join(str(row.get('name') or f'شناسهٔ {key}').split())[:500]
+    url=product_page(source,row.get('item_url') or row.get('url'),key)
+    return [name,row['price'],row['price_per'],row['available'],url,row.get('min_order'),row.get('max_order')]
+
+
 def catalog_entries(source,rows):
-    current={}
-    for row in rows:
-        key=str(row['external_id'])
-        name=' '.join(str(row.get('name') or f'شناسهٔ {key}').split())[:500]
-        url=product_page(source,row.get('item_url') or row.get('url'),key)
-        current[key]=[name,row['price'],row['price_per'],row['available'],url]
-    return current
+    return {str(row['external_id']):catalog_entry(source,row) for row in rows}
 
 
 def record_changes(source,current,batch,previous_snapshot,prior):

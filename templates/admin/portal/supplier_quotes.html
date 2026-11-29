@@ -1,0 +1,19 @@
+{% load ui %}
+<div class="dp-supplier-quotes">
+  {% for o in summary.offers %}
+    <div class="dp-supplier-offer">
+      <div><strong>{{ o.supplier }}</strong> · <bdi dir="ltr">#{{ o.id }}</bdi>{% if primary and forloop.first %} · <strong>منبع اصلی</strong>{% endif %}</div>
+      {% if o.name %}<div>{{ o.name }}</div>{% endif %}
+      {% if o.price != None %}<div><strong>{{ o.price|fa_number }} تومان</strong>{% if o.feed_units %} برای هر {{ o.feed_units|fa_number }} عدد طبق منبع{% endif %}</div>{% endif %}
+      {% if o.single and not o.units %}<small>حداکثر سفارش منبع یک عدد است؛ مبنای قیمت تکی روشن نیست.</small>{% endif %}
+      {% if o.unit_source %}<small>{{ o.unit_source }}{% if o.units %}: هر {{ o.units|fa_number }} عدد{% endif %}</small>{% endif %}
+      {% if o.normalized != None %}<div>برای {{ summary.common|fa_number }} عدد: <strong>{{ o.normalized|fa_number }} تومان</strong></div>{% endif %}
+      <small>{{ o.stock }}{% if o.when %} · {{ o.origin }}: <time datetime="{{ o.at }}">{{ o.when }}</time>{% endif %}{% if o.stale and o.price %} · تاریخ نامعتبر یا قدیمی{% endif %}{% if o.failed %} · آخرین بررسی کامل ناموفق{% endif %}</small>
+      {% if o.url %}<a href="{{ o.url }}" target="_blank" rel="noopener noreferrer">صفحهٔ پلن در {{ o.supplier }} ↗</a>{% endif %}
+      {% if o.product %}<a href="{% url 'admin:supplier_comparison' o.product.pk %}">محصول متصل به {{ o.supplier }} · #{{ o.product.pk|fa_number }}</a>{% endif %}
+    </div>
+  {% endfor %}
+</div>
+<p><strong>{{ summary.summary }}</strong></p>
+{% if summary.limit_note %}<small>این مقایسه بر پایهٔ نرخ است؛ تعداد مبنای مقایسه خارج از محدودهٔ سفارش تکی یکی از منابع است.</small>{% endif %}
+{% if summary.conditional %}<p>{{ summary.conditional }}</p>{% endif %}

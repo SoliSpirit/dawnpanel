@@ -23,6 +23,8 @@ AUDITED = {
     'source.price.recheck': ('catalog','بررسی مجدد قیمت‌های انتخاب‌شده'),
     'source.price.fetch': ('catalog','دریافت فهرست قیمت منبع'),
     'source.review.decide': ('catalog','تأیید قیمت‌های بررسی‌شده'),
+    'source.pair.confirm': ('catalog','ثبت هم‌ارزی پلن در دو منبع'),
+    'source.pair.remove': ('catalog','برداشتن هم‌ارزی پلن در دو منبع'),
     'product.sale.fixed': ('catalog','ثبت مبلغ فروش محصول'),
     'product.pack.change': ('catalog','تغییر تعداد مبنای قیمت محصول'),
     'product.stock.change': ('catalog','تغییر موجودی قابل فروش محصول'),

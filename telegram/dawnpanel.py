@@ -3863,6 +3863,7 @@ def get_product_detail_admin_keyboard(product_id):
     return InlineKeyboardMarkup([
         [InlineKeyboardButton('قیمت فروش ثابت',callback_data=f'aeditprod_sale_{product_id}'),
          InlineKeyboardButton('موجودی: '+stock,callback_data=f'aeditprod_stock_{product_id}')],
+        [InlineKeyboardButton('منبع اصلی و مقایسهٔ قیمت',callback_data=f'sc:{product_id}')],
         [InlineKeyboardButton(('✅' if web else '❌')+' سایت',callback_data=f'achannel_web_{product_id}'),InlineKeyboardButton(('✅' if tg else '❌')+' تلگرام',callback_data=f'achannel_tg_{product_id}')],
         [InlineKeyboardButton('روبیکا',callback_data=f'achannel_rubika_{product_id}'),InlineKeyboardButton('ایتا',callback_data=f'achannel_eitaa_{product_id}'),InlineKeyboardButton('بله',callback_data=f'achannel_bale_{product_id}')],
         [InlineKeyboardButton('اشتراک هوش مصنوعی',callback_data=f'achannel_ai_{product_id}'),InlineKeyboardButton('محصول تلگرام',callback_data=f'achannel_telegram_{product_id}')],
@@ -7144,6 +7145,7 @@ async def handle_admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE)
         groups=[
             [('داشبورد و همهٔ امکانات','/admin/')],
             [('محصولات و موجودی','/admin/portal/product/'),('گزارش تغییرات منبع','/admin/prices/reviews/')],
+            [('مقایسهٔ منابع','/admin/prices/suppliers/')],
             [('سفارش‌ها و درخواست‌ها','/admin/support/requests/'),('گزارش مالی','/admin/finance/')],
             [('چت مشتریان','/admin/support/chat/'),('تنظیمات اعلان‌ها','/admin/portal/noticepreference/')],
         ]
@@ -11990,7 +11992,10 @@ async def catalog_changes_callback(update,context):
     if not (uid in ADMIN_IDS and chat and chat.type=='private' and chat.id==uid and q.message):
         await q.answer('فقط در گفتگوی خصوصی مدیر.',show_alert=True);return
     await q.answer()
-    try:payload=await asyncio.to_thread(integration.catalog_changes_view,uid,q.data)
+    try:
+        if m:=re.fullmatch(r'sc:([1-9][0-9]{0,15})',q.data):
+            payload=await asyncio.to_thread(integration.catalog_suppliers,int(m[1]),uid,chat.id,chat.type)
+        else:payload=await asyncio.to_thread(integration.catalog_changes_view,uid,q.data)
     except Exception:
         await q.message.reply_text('این گزارش در دسترس نیست. از پنل، فهرست گزارش‌ها را دوباره باز کنید.');return
     kb=InlineKeyboardMarkup([[InlineKeyboardButton(**b) for b in row] for row in payload['reply_markup']['inline_keyboard']])
@@ -12057,7 +12062,7 @@ def main():
     app.add_handler(CallbackQueryHandler(price_review_callback,pattern=r'^pr:',block=False))
     app.add_handler(CallbackQueryHandler(catalog_pack_callback,pattern=r'^pc:'))
     app.add_handler(CallbackQueryHandler(merchant_confirm_callback,pattern=r'^m[cx]:[0-9a-f]{16}$'))
-    app.add_handler(CallbackQueryHandler(catalog_changes_callback,pattern=r'^cd:'))
+    app.add_handler(CallbackQueryHandler(catalog_changes_callback,pattern=r'^(?:cd:|sc:[1-9][0-9]{0,15}$)'))
     app.add_handler(CommandHandler('backup_id',backup_group_id))
     # TypeHandler بالا همه Updateها را پوشش می‌دهد؛ بنابراین پیام‌های معمولی، /start،
     # Reply Keyboard و Inline/Callback همگی last_activity_at را به‌روزرسانی می‌کنند.

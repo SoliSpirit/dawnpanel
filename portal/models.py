@@ -486,6 +486,8 @@ class SourceProduct(models.Model):
     proposed_price=models.PositiveBigIntegerField('قیمت پیشنهادی تومان',null=True,blank=True)
     price_baseline=models.JSONField(default=dict,editable=False)
     observed_at=models.DateTimeField('آخرین دریافت معتبر',null=True,blank=True)
+    # A newer targeted check can supersede this ID's full-feed quote only.
+    target_quote=models.JSONField(null=True,editable=False)
     available=models.BooleanField('موجود در منبع',default=False)
     review_status=models.CharField('وضعیت قیمت',max_length=20,default='new',choices=[
         ('new','دریافت نشده'),('pending','منتظر تأیید'),('applied','اعمال شده'),
@@ -550,6 +552,7 @@ class PriceReviewBatch(models.Model):
     kind=models.CharField(max_length=12)
     ready=models.BooleanField(default=False)
     catalog_sources=models.JSONField(default=dict,null=True,editable=False)
+    supplier_comparisons=models.JSONField(null=True,editable=False)
     class Meta:
         default_permissions=()
 
@@ -588,6 +591,23 @@ class SupplierCatalogSnapshot(models.Model):
     entries=models.JSONField(default=dict)
     class Meta:
         default_permissions=()
+
+
+class SupplierPlanPair(models.Model):
+    """Reviewed offer identity, independent of merchant SKUs on either side."""
+    denapanel_id=models.CharField(max_length=80,unique=True)
+    premstore_id=models.CharField(max_length=80,unique=True)
+    denapanel_name=models.CharField(max_length=500)
+    premstore_name=models.CharField(max_length=500)
+    # Per-side observed denominator and comparison-only override, including the
+    # one-gift limit on older snapshots that lacked order bounds.
+    bases=models.JSONField(default=dict)
+
+    class Meta:
+        default_permissions=()
+
+    def key(self,source):
+        return source,getattr(self,source+'_id')
 
 
 class SourceChange(models.Model):

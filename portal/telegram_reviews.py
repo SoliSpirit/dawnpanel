@@ -40,6 +40,38 @@ def money(v):
     return 'ثبت نشده' if v is None else fa_number(v)
 
 
+def comparison_lines(c):
+    lines=[]
+    for o in c['offers']:
+        lines.append(f'<b>{escape(o["supplier"])}</b> · شناسهٔ {escape(o["id"])}')
+        if o['price'] is not None:lines.append(f'{money(o["price"])} تومان برای {money(o["feed_units"])} عدد طبق منبع')
+        if o['unit_source']:lines.append(o['unit_source']+(f' · {money(o["units"])} عدد' if o['units'] else ''))
+        if 'normalized' in o:lines.append(f'برای {money(c["common"])} عدد: {money(o["normalized"])} تومان')
+        lines.append(o['stock']+' · '+(o['when'] or 'بدون تاریخ')+(' · قدیمی' if o['stale'] else ''))
+    return [*lines,'',c['summary'],*([c['conditional']] if c.get('conditional') else [])]
+
+
+def current_suppliers(pk,uid,chat,kind):
+    from urllib.parse import urlencode
+    from django.utils.encoding import iri_to_uri
+    from .models import Product,SourceProduct
+    from .supplier_compare import SOURCES,product_comparison
+    if kind!='private' or chat!=uid or uid not in recipients():raise PermissionDenied
+    p=Product.objects.filter(pk=pk).first()
+    if not p:raise BusinessError('محصولی با این شناسه پیدا نشد.')
+    link=SourceProduct.objects.filter(product_id=pk).first()
+    lines=['<b>'+escape(' '.join(p.name.split())[:120])+'</b>'];keys=[]
+    if link and link.source in SOURCES:
+        c=product_comparison(link)
+        lines+=['منبع اصلی این محصول: '+SOURCES[link.source],'',*comparison_lines(c)]
+        for o in c['offers']:
+            if o['url']:keys.append([{'text':'صفحهٔ پلن در '+o['supplier'],'url':iri_to_uri(o['url'])}])
+        target=reverse('admin:supplier_comparison',args=[pk])
+        keys.append([{'text':'تنظیم تطبیق در پنل مدیریت','url':'https://dawnpanel.ir/login/?'+urlencode({'next':target})}])
+    else:lines.append('بدون منبع متصل؛ قیمت این محصول در فروشگاه تعیین می‌شود.')
+    return packet(lines,[*keys,[{'text':'مشخصات محصول','callback_data':f'aproductdetail_{pk}'}]])
+
+
 def web(batch, item=None, *, editable=False):
     url=batch_url(batch.pk)
     if item:
@@ -135,8 +167,10 @@ def change_cards(batch,number,target):
         if e.page_url:keys.append([{'text':'صفحهٔ منبع','url':e.page_url}])
         if e.item_id:keys.append([button(batch,'detaila','مقایسه و بررسی قیمت فروش',item=e.item_id)])
         keys.append([button(batch,'events','بازگشت به تغییرات',page=number)])
+        c=(batch.supplier_comparisons or {}).get(str(e.item.link_id) if e.item_id else f'e:{e.pk}')
         return packet([f'<b>{name(e,100)}</b>',e.get_kind_display()+' · '+NAMES.get(e.source,e.source),
-                       'شناسهٔ منبع: '+escape(e.external_id),'',delta_amount(e)],keys)
+                       'شناسهٔ منبع: '+escape(e.external_id),'',delta_amount(e),
+                       *(['','<b>مقایسه هنگام بستن گزارش</b>',*comparison_lines(c)] if c else [])],keys)
     page=Paginator(batch.changes.all(),PER_PAGE).get_page(number)
     lines=[f'<b>تغییرات منبع · گزارش {money(batch.pk)}</b>',overview(batch),f'صفحهٔ {money(page.number)} از {money(page.paginator.num_pages)}','']
     choices=[]
@@ -202,6 +236,8 @@ def detail_card(batch,pk,page,pending,*,notice=''):
     prev=f' · هر {money(i.previous_units)} عدد' if i.previous_units and i.previous_units!=i.units else ''
     if i.previous==i.observed and i.observed is not None and not prev:lines.append(f'بدون تغییر: {money(i.observed)}')
     else:lines.extend([f'قبلی: {money(i.previous)}{prev}',f'تازه: {money(i.observed)}'])
+    if c:=(batch.supplier_comparisons or {}).get(str(i.link_id)):
+        lines+=['','<b>مقایسه هنگام بستن گزارش</b>',*comparison_lines(c)]
     keys=item_controls(batch,i,'p' if pending else 'a',page)
     if not i.source_page:lines.append('لینک صفحهٔ منبع در دسترس نیست.')
     if notice and (i.decision or not i.current_observation):
@@ -210,6 +246,7 @@ def detail_card(batch,pk,page,pending,*,notice=''):
     keys.append([button(batch,'basis','تنظیم مبنای قیمت',item=i.pk),web(batch,i,editable=i.editable)])
     keys.append([{'text':'قیمت فروش در ربات','callback_data':f'aeditprod_sale_{i.product_id}'},
                  {'text':'موجودی در ربات','callback_data':f'aeditprod_stock_{i.product_id}'}])
+    keys.append([{'text':'منبع اصلی و مقایسهٔ فعلی','callback_data':f'sc:{i.product_id}'}])
     if batch.kind!='recheck':
         keys.append([button(batch,'pending' if pending else 'items','فهرست محصولات',page=page),
                      button(batch,'home','خلاصهٔ گزارش')])

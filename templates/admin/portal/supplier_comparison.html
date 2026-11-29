@@ -1,0 +1,19 @@
+{% extends 'admin/base_site.html' %}{% load static ui l10n %}
+{% block responsive %}{{ block.super }}<link rel="stylesheet" href="{% static 'operator-hub.css' %}">{% endblock %}
+{% block content %}<section class="op-hub">
+<header class="op-head"><div><small>محصول فروشگاه #{{ p.pk|fa_number }}</small><h2>{{ p.name }}</h2><p>منبع اصلی این محصول: <strong>{{ source }}</strong> · شناسهٔ <bdi dir="ltr">{{ link.external_id }}</bdi>{% if not link.sync_enabled %} · پایش این ردیف متوقف است{% endif %}</p></div>
+<nav class="op-tabs"><a href="{% url 'admin:portal_product_change' p.pk %}">مشخصات محصول</a><a href="{% url 'admin:supplier_pairs' %}">همهٔ پلن‌های مشترک</a></nav></header>
+<article class="op-card"><h3>آخرین قیمت تأمین‌کنندگان</h3>{% include 'admin/portal/supplier_quotes.html' with summary=summary primary=True only %}</article>
+<article class="op-card"><h3>قیمت فروشگاه</h3>{% if sale != None %}<p>{% if p.fixed_sale != None %}فروش ثابت (تعیین‌شده توسط مدیر){% else %}فروش با سود تنظیم‌شده{% endif %}: <strong>{{ sale|fa_number }} تومان</strong> برای هر {{ p.price_per|fa_number }} عدد، پیش از مالیات.</p>{% else %}<p>این محصول قیمت‌گذاری ارزی دارد؛ مبلغ فروش در ویرایش محصول قابل مشاهده است.</p>{% endif %}
+{% if approved_source %}<small>آخرین تأیید ثبت‌شدهٔ قیمت پایه از {{ approved_source }}: {{ approved.details.new|fa_number }} تومان · {{ approved.created_at|fa_datetime }}</small>{% endif %}</article>
+{% if candidate %}
+ {% if stamp %}<article class="op-card">{% if pair %}<h3>تنظیم مبنای مقایسه یا بازبینی تطبیق</h3>{% else %}<h3>تأیید هم‌ارزی دو پلن</h3>{% endif %}<p>مدت، سطح اشتراک و روش تحویل را در هر دو صفحه بررسی کنید. فقط اگر مبلغ منبع برای تعداد دیگری است، تعداد درست را وارد کنید. این تنظیم فقط برای مقایسه است.</p>
+ <form class="op-sale-form" method="post">{% csrf_token %}<input type="hidden" name="stamp" value="{{ stamp }}"><input type="hidden" name="candidate" value="{{ candidate }}">
+ {% for o in summary.offers %}<label>مبلغ {{ o.supplier }} برای چند عدد است؟<input name="basis_{{ o.source }}" value="{{ o.basis_input|default_if_none:''|unlocalize }}" inputmode="numeric" maxlength="15" placeholder="{% if o.units %}{{ o.units|fa_number }}{% else %}روشن نیست{% endif %}"></label>{% endfor %}
+ <button class="op-primary" name="action" value="confirm">{% if pair %}ذخیرهٔ مبنای مقایسه و تأیید پلن‌ها{% else %}این دو پلن یکسان‌اند؛ ثبت تطبیق{% endif %}</button></form>
+ {% if pair %}<details><summary>برداشتن تطبیق</summary><form method="post">{% csrf_token %}<input type="hidden" name="stamp" value="{{ stamp }}"><input type="hidden" name="candidate" value="{{ candidate }}"><button name="action" value="remove">حذف ارتباط این دو پلن</button></form></details>{% endif %}</article>{% endif %}
+ {% if not pair %}<a href="{% url 'admin:supplier_comparison' p.pk %}">انتخاب پلن دیگر</a>{% endif %}
+{% else %}<article class="op-card"><h3>یافتن همین پلن در {{ other }}</h3><form method="get" class="op-sale-form"><label>نام کامل، بخشی از عنوان یا شناسهٔ منبع<input type="search" name="q" value="{{ query }}" maxlength="120" placeholder="مثلاً پریمیوم یا شناسهٔ پلن"></label><button>جست‌وجو</button><a href="?q=">همهٔ پلن‌های منبع</a></form>
+{% if page %}<small>نتایج جست‌وجو · هم‌ارزی تأیید نشده است</small><ul>{% for k,v in page %}<li><a href="{% querystring candidate=k page=None %}">{{ v.0 }} · <bdi dir="ltr">#{{ k }}</bdi></a></li>{% endfor %}</ul>{% include 'partials/pagination.html' %}
+{% elif 'q' in request.GET %}<small>پلنی با این عبارت در آخرین فهرست منبع پیدا نشد.</small>{% else %}<small>نام مشابه به‌تنهایی نشانهٔ یکسان بودن پلن‌ها نیست.</small>{% endif %}</article>{% endif %}
+</section>{% endblock %}

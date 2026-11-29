@@ -1,0 +1,8 @@
+{% extends 'admin/base_site.html' %}{% load static ui %}
+{% block responsive %}{{ block.super }}<link rel="stylesheet" href="{% static 'operator-hub.css' %}">{% endblock %}
+{% block content %}<section class="op-hub"><header class="op-head"><div><h2>پلن‌های مشترک دناپنل و پریم‌استور</h2><p>{{ page.paginator.count|fa_number }} تطبیق ثبت شده است. مبلغ و تعداد اعلام‌شدهٔ هر منبع را کنار هم ببینید.</p></div>
+<a href="{% url 'admin:portal_product_changelist' %}">انتخاب محصول برای تطبیق جدید</a></header>
+{% for c in cards %}<article class="op-card"><h3>{{ c.offers.1.name|default:c.offers.0.name }}</h3>{% include 'admin/portal/supplier_quotes.html' with summary=c only %}</article>
+{% empty %}<p>هنوز دو پلن به هم متصل نشده‌اند. از فهرست محصولات، منبع اصلی محصول را باز کنید و پلن منبع دوم را انتخاب کنید.</p>{% endfor %}
+{% include 'partials/pagination.html' %}
+{% if suggestions %}<article class="op-card"><h3>پیشنهادهای بررسی: عنوان یکسان در دو منبع</h3><p>این پلن‌ها هنوز تطبیق داده نشده‌اند.</p><ul>{% for p,k in suggestions %}<li><a href="{% url 'admin:supplier_comparison' p.pk %}?candidate={{ k|urlencode }}">{{ p.name }} · بررسی دو پلن</a></li>{% endfor %}</ul></article>{% endif %}</section>{% endblock %}
