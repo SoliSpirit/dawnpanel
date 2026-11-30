@@ -9,7 +9,8 @@ from django.core import signing
 from django.core.exceptions import PermissionDenied,ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import F
+from django.db.models import BigIntegerField,Case,Exists,F,OuterRef,Value,When
+from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404,redirect,render
 from django.urls import reverse
 from django.utils import timezone
@@ -18,6 +19,7 @@ from django.views.decorators.http import require_GET,require_http_methods
 
 from .models import Audit,PriceReviewBatch,PriceReviewItem,Product,ProductSaleOverride,SourceProduct
 from .notice_topics import subscribers
+from .notice_links import staff_link
 from .price_sync import apply_proposal,matches_baseline,price_signature,reject_proposal
 from .pricing import BusinessError,MAX_TOTAL
 from .product_media import ProfitPercentField
@@ -27,8 +29,8 @@ NAMES={'premstore':'پریم‌استور','denapanel':'دناپنل'}
 LABEL=dict(SourceProduct._meta.get_field('review_status').choices)|{'stale':'گزارش قدیمی','applied':'تأیید شده'}
 
 
-def batch_url(pk):
-    return 'https://dawnpanel.ir'+reverse('admin:price_review',args=[int(pk)])
+def batch_url(pk,*,query=None,fragment=None):
+    return staff_link('admin:price_review',[int(pk)],query=query,fragment=fragment)
 
 
 def source_page(item,link):
@@ -44,16 +46,27 @@ def reviewed_sale(i):
     return sale(i.observed,i.final_markup if i.final_markup is not None else i.markup)
 
 
+def merchant_still_matches():
+    """The same frozen price fields that the writer rechecks under lock."""
+    p=Product.objects.filter(pk=OuterRef('product_id'),price_currency='TOMAN',price_amount__isnull=True,
+        price=OuterRef('base'),price_per=OuterRef('units'),product_profit_percent=OuterRef('markup'))
+    fixed=Case(When(sale_override__units=F('price_per'),then=F('sale_override__amount')),default=Value(0),output_field=BigIntegerField())
+    return Exists(p.alias(stored_fixed=fixed).filter(stored_fixed=Coalesce(OuterRef('fixed_before'),Value(0),output_field=BigIntegerField())))
+
+
 def display_row(i):
     i.current_observation=(i.link.observed_at==i.observed_at and i.link.product_id==i.product_id and i.link.source==i.source)
     stale=(not i.decision and i.status in ('pending','unchanged') and
            (not i.current_observation or not i.link.available or i.link.review_status!=i.status or
-            (i.link.proposed_price if i.status=='pending' else i.link.last_price)!=i.observed or
+            not getattr(i,'merchant_matches',True) or (i.link.proposed_price if i.status=='pending' else i.link.last_price)!=i.observed or
             i.observed_at<timezone.now()-timedelta(days=1)))
     i.current_label=LABEL.get(i.decision or ('stale' if stale else i.status),i.status)
     i.source_label=NAMES.get(i.source,i.source)
     i.source_page=source_page(i,i.link)
-    i.before_units=i.sale_units or i.units
+    # Pre-pack reports recorded only the fresh feed unit. Merchant equality
+    # was checked for pending/unchanged status, but no *previous* feed unit
+    # was captured. Do not assert that two historical pack prices are equal.
+    i.before_units=i.sale_units or (i.units if i.status in ('pending','unchanged') else None)
     i.sale_before=i.fixed_before if i.fixed_before is not None else sale(i.base,i.markup)
     i.percent_sale=sale(i.observed,i.markup)
     i.sale_after=reviewed_sale(i)
@@ -65,7 +78,7 @@ def live_pending(batch=None):
     rows=batch.items if batch is not None else PriceReviewItem.objects
     return rows.filter(batch__ready=True,status='pending',decision='',link__review_status='pending',link__available=True,
                        source=F('link__source'),product_id=F('link__product_id'),observed=F('link__proposed_price'),
-                        observed_at=F('link__observed_at'),observed_at__gte=timezone.now()-timedelta(days=1))
+                       observed_at=F('link__observed_at'),observed_at__gte=timezone.now()-timedelta(days=1)).filter(merchant_still_matches())
 
 
 def digest_rows(batch,rows):
@@ -97,28 +110,38 @@ def toman_input(value):
 
 def email_sheet(pk,*,notified_only=False):
     from .models import SourceChange
-    from .catalog_changes import changed_title,field_rows
+    from .catalog_changes import changed_title,field_rows,previous_quote
     data=io.StringIO();w=csv.writer(data)
     w.writerow(['محصول','منبع','تعداد مبنا','قیمت قبلی منبع','قیمت جدید منبع','فروش هنگام بررسی','فروش پیشنهادی پیش از مالیات','وضعیت','لینک صفحهٔ منبع','مبنای قبلی منبع','مبنای فروش هنگام بررسی','تعداد اعلام‌شدهٔ منبع',
                 'تغییر منبع','شناسهٔ منبع','قیمت در فهرست کامل قبلی','قیمت در فهرست کامل تازه','مبنای فهرست قبلی','مبنای فهرست تازه','موجودی قبلی منبع','موجودی تازهٔ منبع',
                 'منبع دوم هنگام گزارش','شناسهٔ پلن دوم','قیمت اعلام‌شدهٔ دوم','تعداد اعلام‌شدهٔ دوم','موجودی منبع دوم',
                 'زمان مشاهدهٔ منبع دوم','مبنای مقایسه','قیمت اول برای تعداد یکسان','قیمت دوم برای تعداد یکسان','نتیجهٔ مقایسه در گزارش',
-                'جزئیات تغییرات: قبلی ← تازه'])
-    rows=PriceReviewItem.objects.filter(batch_id=int(pk),batch__ready=True).select_related('link')
+                 'جزئیات تغییرات: قبلی ← تازه','پیشنهاد تازه هنگام ثبت اعلان','توضیح مقایسهٔ مشروط','محدودهٔ سفارش برای مقایسه'])
+    rows=PriceReviewItem.objects.filter(batch_id=int(pk),batch__ready=True).select_related('link').annotate(merchant_matches=merchant_still_matches())
     qs=SourceChange.objects.filter(batch_id=int(pk),batch__ready=True)
     if notified_only and qs.exclude(notice='').exists():
         qs=qs.exclude(notice='');rows=rows.filter(pk__in=qs.values('item_id'))
     events=list(qs);linked={e.item_id:e for e in events if e.item_id}
     if not rows.exists() and not events:return None
-    frozen=PriceReviewBatch.objects.values_list('supplier_comparisons',flat=True).get(pk=pk) or {}
+    batch=PriceReviewBatch.objects.only('catalog_sources','supplier_comparisons').get(pk=pk)
+    frozen=batch.supplier_comparisons or {}
     def text(v):return "'"+v if v.lstrip().startswith(('=','+','-','@')) else v
-    def delta(e):
-        if not e:return ['']*8
+    def delta(e,external_id=''):
+        if not e:return ['',text(external_id),*(['']*6)]
         availability={True:'موجود',False:'ناموجود',None:''}
-        return [changed_title(e,alert=notified_only),text(e.external_id),e.before,e.after,e.old_units,e.new_units,
-                availability[e.was_available],availability[e.available]]
+        scan=(batch.catalog_sources or {}).get(e.source)
+        if scan is None:
+            return [changed_title(e,alert=notified_only),text(e.external_id),*(['']*6)]
+        had_previous=not scan.get('baseline')
+        return [changed_title(e,alert=notified_only),text(e.external_id),e.before if had_previous else None,e.after,
+                e.old_units if had_previous else None,e.new_units,availability[e.was_available] if had_previous else '',availability[e.available]]
     def details(e):
-        return '؛ '.join(f'{label}: {a} ← {b}' for label,a,b in field_rows(e,alert=notified_only)) if e else ''
+        if not e:return ''
+        def describe(alert):
+            return '؛ '.join(f'{label}: {a} ← {b}' for label,a,b in field_rows(e,alert=alert))
+        if not notified_only and (e.delta or {}).get('latest'):
+            return 'از آخرین مشاهده: '+describe(True)+'؛ فهرست کامل: '+(describe(False) or 'بدون تغییر')
+        return describe(notified_only)
     def comparison(key):
         c=frozen.get(str(key))
         if not c:return ['']*10
@@ -127,12 +150,27 @@ def email_sheet(pk,*,notified_only=False):
                 a.get('normalized'),b.get('normalized'),c['summary']]
     for i in rows.iterator():
         display_row(i);label=' '.join(i.label.split())
+        e=linked.get(i.pk);c=frozen.get(str(i.link_id)) or {}
         w.writerow([text(label),i.source_label,i.units,i.previous,i.observed,i.sale_before,i.sale_after,i.current_label,i.source_page,
-                    i.previous_units or i.units,i.before_units,i.feed_units or i.units,*delta(linked.get(i.pk)),*comparison(i.link_id),details(linked.get(i.pk))])
+                     i.previous_units if i.previous is not None else None,i.before_units,i.feed_units or i.units,
+                     *delta(e,i.link.external_id),*comparison(i.link_id),details(e),new_quote_label(e,i),*comparison_notes(c)])
     for e in events:
-        if not e.item_id:w.writerow([text(e.label),NAMES.get(e.source,e.source),e.new_units,e.before,e.after,None,None,
-                                     e.get_kind_display(),e.page_url,e.old_units,None,e.new_units,*delta(e),*comparison(f'e:{e.pk}'),details(e)])
+        if not e.item_id:
+            key=f'e:{e.pk}'
+            before,units,_=previous_quote(e,alert=notified_only)
+            w.writerow([text(e.alert_label if notified_only else e.label),NAMES.get(e.source,e.source),e.new_units,before,e.after,None,None,
+                        changed_title(e,alert=notified_only),e.alert_page if notified_only else e.page_url,units,None,e.new_units,*delta(e),*comparison(key),details(e),
+                        new_quote_label(e,None),*comparison_notes(frozen.get(key) or {})])
     return (f'prices-{int(pk)}.csv','\ufeff'+data.getvalue(),'text/csv')
+
+
+def new_quote_label(event,item):
+    if not event or event.delta is None:return ''
+    return 'بله' if event.notice=='quote' and item is not None and item.status=='pending' else 'خیر'
+
+
+def comparison_notes(c):
+    return [c.get('conditional',''),'خارج از محدودهٔ سفارش یکی از منابع؛ فقط مقایسهٔ نرخ' if c.get('limit_note') else '']
 
 
 def allowed(request,site,write=False):
@@ -247,7 +285,7 @@ def report(request,site,pk):
         elif item and not n:messages.info(request,'قیمت تازه‌ای ثبت نشد. وضعیت ردیف و قیمت فعلی محصول را ببینید.')
         else:messages.info(request,f'{fa_number(n)} تأیید شد · {fa_number(s)} قدیمی یا متعارض بود.')
         return redirect(request.get_full_path()+(f'#item-{item.pk}' if item else ''))
-    from .catalog_changes import overview
+    from .catalog_changes import change_summary
     has_deltas=bool(batch.catalog_sources) or batch.changes.exists()
     mode=request.GET.get('show','events' if has_deltas else 'all');rows=batch.items.all()
     events=None
@@ -291,10 +329,11 @@ def report(request,site,pk):
             i.sale_delta=i.sale_after-i.sale_before;i.delta_amount=abs(i.sale_delta)
         i.supplier_comparison=frozen.get(str(i.link_id))
         i.has_live_mapping=bool(p and i.source==i.link.source and i.product_id==i.link.product_id)
-    return render(request,'admin/portal/price_report.html',{**site.each_context(request),'title':'مقایسهٔ قیمت منابع','batch':batch,
+    summary=change_summary(batch) if has_deltas else None
+    return render(request,'admin/portal/price_report.html',{**site.each_context(request),'title':'بررسی تغییرات منابع','batch':batch,
         'pending':pending,'page':page,'items':items,'show':mode,'can_edit':write,
-        'summary':overview(batch) if has_deltas else '','unlinked':unlinked,
-        'change_count':batch.changes.count(),
+        'summary':summary['text'] if summary else '','change_heading':summary['title'] if summary else 'تغییرات منبع',
+        'at_close':summary['proposals'] if summary else None,'unlinked':unlinked,'change_count':summary['total'] if summary else 0,
         'new_pending':live_pending(batch).filter(pk__in=batch.changes.filter(notice='quote').values('item_id')).count()
                       if batch.changes.filter(delta__isnull=False).exists() else None,
         'in_archive':PriceReviewBatch.objects.filter(ready=True,pk__gt=pk).exclude(kind='refresh').exists()})

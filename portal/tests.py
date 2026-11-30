@@ -531,6 +531,22 @@ class SecurityAndCommerceTests(TransactionTestCase):
             self.assertEqual(dispatch()['stopped'],1);api.assert_not_called()
         self.assertEqual(OrderDelivery.objects.get().last_error,'recipient_removed')
 
+    @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71]}})
+    def test_confirmation_for_order_report_is_once_and_bound_to_checkout_channel(self):
+        import sys
+        from importlib.util import spec_from_file_location,module_from_spec
+        from django.conf import settings
+        spec=spec_from_file_location('dawn_test_bot_adapter',settings.BASE_DIR/'telegram/integration.py')
+        adapter=module_from_spec(spec)
+        with patch.object(sys,'path',sys.path.copy()):spec.loader.exec_module(adapter)
+        web=self.buy()
+        bot,_=place_bot_order(self.wallet.pk,self.product.pk,100,'target',1000)
+        # The web order can have a real, positive Telegram wallet ID too.
+        self.assertEqual(adapter.transition(web.pk,'confirmed',admin_id=71),'web')
+        self.assertEqual(adapter.transition(bot,'confirmed',admin_id=71),'telegram')
+        self.assertFalse(adapter.transition(bot,'confirmed',admin_id=71))
+        self.assertEqual(Audit.objects.filter(action='order.status',object_ref=str(bot)).count(),1)
+
     @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[111,222],'token':'test'}})
     def test_order_and_staff_alert_categories_are_independent(self):
         from .order_notices import dispatch

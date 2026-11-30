@@ -2,7 +2,7 @@
 <article class="rv-card" id="item-{{ i.pk|unlocalize }}" aria-labelledby="rv-name-{{ i.pk|unlocalize }}">
   <div class="rv-main">
     <div class="rv-meta">
-      <span class="rv-origin">{% icon 'store' %} {{ i.source_label }}{% if i.units %}<span class="rv-dot">·</span> هر {{ i.units|fa_number }} عدد{% endif %}</span>
+      <span class="rv-origin">{% icon 'store' %} {{ i.source_label }} <bdi dir="ltr">#{{ i.link.external_id }}</bdi>{% if i.units %}<span class="rv-dot">·</span> هر {{ i.units|fa_number }} عدد{% endif %}</span>
       <span class="rv-badge" data-tone="{{ i.badge_tone }}">{{ i.current_label }}</span>
     </div>
     <h2 id="rv-name-{{ i.pk|unlocalize }}"><bdi>{{ i.label }}</bdi></h2>
@@ -10,10 +10,10 @@
     <table class="rv-ledger" aria-label="مقایسهٔ قیمت منبع و فروش، به تومان">
       <thead><tr><th scope="col">تومان</th><th scope="col">قبلی</th><th scope="col">تازه</th></tr></thead>
       <tbody><tr><th scope="row">قیمت منبع</th>
-        <td><bdi>{{ i.previous|default_if_none:'—'|fa_number }}</bdi>{% if i.previous_units and i.previous_units != i.units %}<small>هر {{ i.previous_units|fa_number }} عدد</small>{% endif %}</td>
+        <td><bdi>{{ i.previous|default_if_none:'—'|fa_number }}</bdi>{% if i.previous_units and i.previous_units != i.units %}<small>هر {{ i.previous_units|fa_number }} عدد</small>{% elif i.previous != None and not i.previous_units %}<small>مبنای قبلی ثبت نشده</small>{% endif %}</td>
         <td><bdi>{{ i.observed|default_if_none:'—'|fa_number }}</bdi></td></tr>
       <tr class="rv-sale-line"><th scope="row">{% if i.decision == 'applied' %}فروش تأییدشده{% elif i.decision == 'rejected' %}فروش پیشنهادیِ ردشده{% elif i.fixed_before != None %}فروش ثابت{% else %}فروش پیشنهادی{% endif %}</th>
-        <td><bdi>{{ i.sale_before|default_if_none:'—'|fa_number }}</bdi>{% if i.before_units and i.before_units != i.units %}<small>هر {{ i.before_units|fa_number }} عدد</small>{% endif %}</td>
+        <td><bdi>{{ i.sale_before|default_if_none:'—'|fa_number }}</bdi>{% if i.before_units and i.before_units != i.units %}<small>هر {{ i.before_units|fa_number }} عدد</small>{% elif i.sale_before != None and not i.before_units %}<small>مبنای فروش ثبت نشده</small>{% endif %}</td>
         <td><strong><bdi>{{ i.sale_after|default_if_none:'—'|fa_number }}</bdi></strong></td></tr></tbody>
     </table>
     <div class="rv-caption"><span>فروش پیش از مالیات{% if i.units %} · هر {{ i.units|fa_number }} عدد{% endif %}</span>

@@ -213,6 +213,99 @@ class PriceSyncTests(TransactionTestCase):
         self.assertEqual(OperationNotice.objects.filter(topic='price_review').count(),5)
         self.assertEqual(self.fetch()['new_changes'],0)
 
+    @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71]}})
+    def test_intermediate_quote_and_return_to_baseline_are_distinct_in_all_report_channels(self):
+        from .models import PriceReviewBatch,OperationNotice
+        from .telegram_reviews import delta_amount,telegram_digest
+        from .review_queue import email_sheet
+        from .chat_notices import email_content
+        from types import SimpleNamespace
+        import csv,io
+        self._tools_staff('view_product','view_sourceproduct')
+        def target():
+            with patch('portal.price_sync.fetch_catalogue',return_value=self.rows):
+                return sync_source('premstore',link_ids=[self.link.pk])
+        self.rows[0].update(price=1000,name='A');self.fetch()
+        self.rows[0]['price']=1700;target()
+        self.rows[0]['price']=1000
+        b=PriceReviewBatch.objects.get(pk=self._due()['review_batch']);e=b.changes.get()
+        self.assertEqual((e.before,e.after),(1000,1000));self.assertIn('۱٬۷۰۰ تومان',delta_amount(e,alert=True))
+        page=self.client.get(f'/admin/prices/reviews/{b.pk}/')
+        self.assertContains(page,'وضعیت این شناسه با فهرست کامل قبلی یکسان است')
+        self.assertIn('۱٬۷۰۰ تومان',telegram_digest(b.pk)['text'])
+        self.rows[0]['price']=2100;target();self.rows=[dict(self.rows[0],external_id='12',price=300)]
+        b=PriceReviewBatch.objects.get(pk=self._due()['review_batch']);e=b.changes.get(external_id='11')
+        self.assertIn('۲٬۱۰۰ تومان',delta_amount(e,alert=True));self.assertIn('۱٬۰۰۰ تومان',delta_amount(e))
+        # The two price columns explicitly labelled as full-feed history must
+        # still reflect the last complete scan, not the targeted observation.
+        header,*rows=csv.reader(io.StringIO(email_sheet(b.pk,notified_only=True)[1]))
+        row=next(r for r in rows if r[header.index('شناسهٔ منبع')]=='11')
+        self.assertEqual((row[header.index('قیمت قبلی منبع')],row[header.index('قیمت در فهرست کامل قبلی')]),('2100','1000'))
+        op=OperationNotice.objects.get(topic='price_review',reference=b.pk)
+        body,_,_=email_content(SimpleNamespace(message_id=None,event_id=None,operation=op))
+        self.assertIn('آخرین قیمت منبع: ۲٬۱۰۰ تومان',body)
+        self.assertEqual(self._due()['unchanged_catalog'],True)
+
+    @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71]}})
+    def test_sent_digest_web_editor_and_mail_keep_identity_approval_scope_and_equal_price_fields(self):
+        import csv,io
+        from urllib.parse import parse_qs,urlsplit
+        from types import SimpleNamespace
+        from .models import PriceReviewBatch,ProductSaleOverride,OperationNotice
+        from .telegram_reviews import telegram_digest,detail_card
+        from .review_queue import email_sheet,live_pending
+        from .chat_notices import email_content
+        root='/admin/prices/reviews/'
+        self.rows[0].update(price=1000,name='برند',public_details={'regular_price':'1000','sale_price':'1000','eta':'اول'})
+        self.fetch()
+        self.rows[0].update(price=1200,public_details={'regular_price':'1200','sale_price':'1200','eta':'اول'})
+        b=PriceReviewBatch.objects.get(pk=self._due()['review_batch']);i=b.items.get()
+        msg=telegram_digest(b.pk)
+        self.assertIn('تغییر قیمت منبع · گزارش',msg['text']);self.assertIn('تغییر در ۱ محصول',msg['text'])
+        self.assertEqual(msg['text'].count('۱٬۰۰۰ تومان ←'),1)
+        def dest(button):
+            u=urlsplit(button['url']);self.assertEqual((u.scheme,u.netloc,u.path),('https','dawnpanel.ir','/login/'))
+            return parse_qs(u.query)['next'][0]
+        web=next(k for row in detail_card(b,i.pk,1,False)['reply_markup']['inline_keyboard'] for k in row if k['text']=='ویرایش قیمت در سایت')
+        self.assertEqual(dest(web),f'{root}{b.pk}/?item={i.pk}#edit-item-{i.pk}')
+        from django.test import Client
+        browser=Client();browser.get('/login/',{'next':dest(web)});self.assertEqual(browser.session['login_return'],dest(web))
+        self._tools_staff('change_sourceproduct','change_product')
+        logged=self.client.get('/login/',{'next':dest(web)})
+        self.assertEqual(logged.url,dest(web))
+        self.assertContains(self.client.get(logged.url.split('#')[0]),f'id="edit-item-{i.pk}"')
+        # The link still knows about a proposal, but the merchant changed its
+        # fixed sale after the scan; the count and all read views must agree.
+        ProductSaleOverride.objects.create(product=self.product,units=1,amount=1425)
+        self.assertFalse(live_pending(b).exists())
+        self.assertNotIn(':approveh:',str(telegram_digest(b.pk)))
+        self.assertNotIn(':approvea:',str(detail_card(b,i.pk,1,False)))
+        header,row=csv.reader(io.StringIO(email_sheet(b.pk,notified_only=True)[1]))
+        self.assertEqual(row[header.index('وضعیت')],'گزارش قدیمی')
+        self.assertEqual(row[header.index('پیشنهاد تازه هنگام ثبت اعلان')],'بله')
+        self.rows[0]['public_details']['eta']='دوم';b=PriceReviewBatch.objects.get(pk=self._due()['review_batch'])
+        msg=telegram_digest(b.pk);self.assertIn('تغییر زمان تقریبی تکمیل',msg['text'])
+        self.assertNotIn(':approveh:',str(msg))
+        header,row=csv.reader(io.StringIO(email_sheet(b.pk,notified_only=True)[1]))
+        self.assertEqual(row[header.index('پیشنهاد تازه هنگام ثبت اعلان')],'خیر')
+        op=OperationNotice.objects.get(reference=str(b.pk),topic='price_review')
+        body,link,_=email_content(SimpleNamespace(message_id=None,event_id=None,operation=op))
+        self.assertIn('زمان تقریبی تکمیل',body);self.assertIn('#11',body);self.assertEqual(dest({'url':link}),f'{root}{b.pk}/')
+
+    def test_archived_equal_amounts_do_not_assume_the_previous_supplier_pack(self):
+        import csv,io
+        from .models import PriceReviewBatch
+        from .telegram_reviews import detail_card
+        from .review_queue import email_sheet
+        self.rows[0]['price']=self.link.last_price
+        b=PriceReviewBatch.objects.get(pk=self.fetch()['review_batch']);i=b.items.get()
+        b.items.update(previous_units=None,feed_units=None,sale_units=None)
+        card=detail_card(b,i.pk,1,False)
+        self.assertIn('مبنای قبلی ثبت نشده',card['text'])
+        self.assertNotIn('بدون تغییر: ',card['text'])
+        header,row=csv.reader(io.StringIO(email_sheet(b.pk)[1]))
+        self.assertEqual(row[header.index('مبنای قبلی منبع')],'')
+
     @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71,81]}})
     def test_quiet_private_recheck_edits_the_message_and_only_the_requester_can_act_on_it(self):
         from .models import PriceReviewBatch,OrderDelivery,OperationNotice

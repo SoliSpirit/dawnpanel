@@ -5,7 +5,7 @@
 {% block content %}<div class="rv-desk">
   <header class="rv-heading">
     <div><span class="rv-kicker">{% icon 'receipt' %} گزارش {{ batch.pk|fa_number }} <span>·</span> <time datetime="{{ batch.created_at|date:'c' }}">{{ batch.created_at|fa_datetime }}</time></span>
-    <h1>{% if show == 'events' %}تغییرات منبع{% elif show == 'pending' %}قیمت‌های منتظر تأیید{% else %}بررسی قیمت محصولات{% endif %}</h1></div>
+    <h1>{% if show == 'events' %}{{ change_heading }}{% elif show == 'pending' %}قیمت‌های منتظر تأیید{% else %}بررسی قیمت محصولات{% endif %}</h1></div>
     {% if in_archive %}<a class="rv-back" href="{% url 'admin:price_reports_archive' %}">بایگانی گزارش‌ها {% icon 'left' %}</a>{% else %}<a class="rv-back" href="{% url 'admin:price_reports' %}">فهرست گزارش‌ها {% icon 'left' %}</a>{% endif %}
   </header>
   <div class="rv-toolbar">
@@ -17,7 +17,7 @@
     {% if pending and can_edit and show == 'pending' %}<form method="post">{% csrf_token %}<button class="rv-bulk" name="decision" value="confirm_all">{% icon 'layers' %} تأیید گروهی {{ pending|fa_number }} پیشنهاد…</button></form>{% endif %}
   </div>
   {% if summary or not can_edit %}<div class="rv-context">
-    {% if summary %}<p>{{ summary }}{% if new_pending != None %} · پیشنهاد قیمت تازه و در انتظار: {{ new_pending|fa_number }}{% endif %}</p>{% endif %}
+    {% if summary %}<p>{{ summary }}{% if new_pending != None %} · پیشنهاد قیمت تازه هنگام ثبت: {{ at_close|fa_number }}{% if new_pending != at_close %} · از این پیشنهادها اکنون قابل تأیید: {{ new_pending|fa_number }}{% endif %}{% endif %}</p>{% endif %}
     {% if not can_edit %}<p>این گزارش برای شما فقط خواندنی است. ویرایش قیمت به مجوز تغییر محصول و قیمت منبع نیاز دارد.</p>{% endif %}
   </div>{% endif %}
   <div class="rv-list" id="rv-results">

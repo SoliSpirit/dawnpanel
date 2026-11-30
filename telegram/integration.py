@@ -162,6 +162,15 @@ def purchase(*args):
 def transition(order_id,status,note='',*,admin_id):
     try:
         if admin_id not in recipients():return False
+        if status=='confirmed':
+            from django.db import transaction
+            from portal.models import OrderEvent,Checkout
+            with transaction.atomic():
+                order=change_order(None,order_id,status,note,telegram_admin_id=admin_id)
+                channel=OrderEvent.objects.filter(order_id=order_id).values_list('channel',flat=True).first()
+                if channel:return channel
+                # Before OrderEvent, web checkouts already recorded their order_id.
+                return 'web' if order.user_id<=0 or Checkout.objects.filter(order_id=order_id).exists() else 'telegram'
         change_order(None,order_id,status,note,telegram_admin_id=admin_id)
         return True
     except BusinessError: return False

@@ -117,7 +117,9 @@ class ChatSecurityTests(TestCase):
             api.return_value=Mock(status_code=200);api.return_value.json.return_value={'ok':True,'result':{'chat':{'id':71},'message_id':5}}
             self.assertEqual(dispatch()['sent'],1);self.assertEqual(dispatch()['sent'],0)
             payload=api.call_args.kwargs['json'];link=payload['reply_markup']['inline_keyboard'][0][0]['url']
-            self.assertIn('/admin/support/chat/?thread='+sent['conversation'],link)
+            from urllib.parse import urlsplit,parse_qs
+            self.assertEqual(urlsplit(link).path,'/login/')
+            self.assertEqual(parse_qs(urlsplit(link).query)['next'],['/admin/support/chat/?thread='+sent['conversation']])
             self.assertNotIn(body,str(payload));self.assertNotIn(reply,str(payload))
         ChatEmailDelivery.objects.update(due_at=timezone.now())
         self.assertEqual(dispatch_email()['accepted'],1);self.assertEqual(dispatch_email()['accepted'],0)

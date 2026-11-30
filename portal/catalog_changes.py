@@ -83,20 +83,26 @@ def plan_changes(keys,current,prior,recent,*,first,full):
         history=difference(a,b,first=first) if full else fresh
         if not history and not fresh:continue
         if first and not prior and key not in recent and not a:continue
-        if not history:a=old;history=fresh
         if not full:a=old
         notice='' if not fresh or fresh['kind']=='discovered' else ('quote' if fresh['kind'] in ('price','basis') else 'change')
-        delta={'fields':history['fields']}
-        if notice and fresh!=history:delta['latest']=fresh
-        found.append((key,a,b,history['kind'],delta,notice))
+        delta={'fields':history['fields'] if history else {}}
+        if not history:delta['full_unchanged']=True
+        # Two removals describe the same presence transition even if the
+        # intermediate observation had a different last-known price or name.
+        if fresh and (fresh!=history or fresh['kind']=='removed' and old!=a):
+            delta['latest']={**fresh,'before_quote':old[1:4] if old else None}
+            if fresh['kind']=='removed' and old and a:
+                if old[0] and old[0]!=a[0]:delta['latest']['label']=old[0]
+                if old[4]!=a[4]:delta['latest']['page']=old[4] or ''
+        found.append((key,a,b,b or a or old,(history or fresh)['kind'],delta,notice))
     return found
 
 
 def record_changes(source,current,batch,changes,*,full,first):
     linked={i.link.external_id:i for i in batch.items.filter(source=source).select_related('link')}
     events=[]
-    for key,a,b,kind,delta,notice in changes:
-        info=b or a;item=linked.get(key)
+    for key,a,b,info,kind,delta,notice in changes:
+        item=linked.get(key)
         events.append(SourceChange(batch=batch,item=item,source=source,external_id=key,kind=kind,delta=delta,notice=notice,
             label=info[0] or (item.label if item else f'شناسهٔ {key}'),before=a[1] if a else None,after=b[1] if b else None,
             old_units=a[2] if a else None,new_units=b[2] if b else None,was_available=a[3] if a else None,
@@ -121,27 +127,96 @@ def format_value(k,v):
     return str(v)
 
 
-def field_rows(event,*,alert=False):
+def observed_fields(event,alert=False):
     delta=event.delta or {}
-    fields=(delta.get('latest',delta) if alert else delta).get('fields',{})
-    return [(LABELS[k],format_value(k,v[0]),format_value(k,v[1])) for k,v in fields.items() if k in LABELS]
+    return (delta.get('latest',delta) if alert else delta).get('fields',{})
+
+
+def previous_quote(event,*,alert):
+    latest=(event.delta or {}).get('latest') if alert else None
+    if latest:
+        if 'before_quote' in latest:return latest['before_quote'] or (None,None,None)
+        # Older snapshots didn't store the intermediate quote on removals.
+        # Don't substitute a price from a different point in time.
+        if latest['kind'] in LIFECYCLE:return None,None,None
+        fields=latest['fields']
+        return tuple(fields[k][0] if k in fields else v for k,v in (
+            ('price',event.after),('basis',event.new_units),('available',event.available)))
+    return event.before,event.old_units,event.was_available
+
+
+def field_rows(event,*,alert=False):
+    return [(LABELS[k],format_value(k,a),format_value(k,b)) for k,(a,b) in observed_fields(event,alert).items() if k in LABELS]
+
+
+PRICE_FIELDS=('price','regular_price','sale_price')
+
+
+def grouped_fields(fields):
+    """Keep all labels. Only coalesce money fields with the exact same old AND new amounts."""
+    groups={}
+    for k in PRICE_FIELDS:
+        if k in fields:
+            # WooCommerce sends numeric strings for the ancillary price fields.
+            pair=tuple(None if v is None else str(v) for v in fields[k])
+            groups.setdefault(pair,[]).append(k)
+    labels={k:LABELS[k] for k in fields if k in LABELS}
+    for keys in groups.values():
+        if len(keys)>1:
+            labels[keys[0]]=' / '.join(LABELS[k] for k in keys)
+            for k in keys[1:]:del labels[k]
+    return [(labels[k],k,fields[k]) for k in LABELS if k in labels]
+
+
+def display_fields(event,*,alert=False):
+    return [(label,format_value(k,a),format_value(k,b)) for label,k,(a,b) in grouped_fields(observed_fields(event,alert))]
+
+
+def excerpt_pair(old,new,limit):
+    """When long descriptions differ near the end, show the change rather than two identical prefixes."""
+    common=0
+    for a,b in zip(old,new):
+        if a!=b:break
+        common+=1
+    start=max(0,common-limit//3) if max(len(old),len(new))>limit and common>=limit-1 else 0
+    def clip(v):
+        part=v[start:];n=limit-int(bool(start))
+        return ('…' if start else '')+(part if len(part)<=n else part[:n-1]+'…')
+    return clip(old),clip(new)
 
 
 def changed_title(event,*,alert=False):
     delta=event.delta or {}
+    if not alert and delta.get('full_unchanged'):return 'بازگشت به وضعیت فهرست کامل قبلی'
     d=delta.get('latest',delta) if alert else delta
     kind=d.get('kind',event.kind)
     if kind in LIFECYCLE or not d.get('fields'):return KIND_LABELS[kind]
-    return '، '.join(LABELS[k] for k in LABELS if k in d['fields'])
+    return '، '.join(label for label,_,_ in grouped_fields(d['fields']))
+
+
+def change_summary(batch,*,alerts=False):
+    qs=batch.changes.exclude(notice='') if alerts else batch.changes
+    counts=Counter();kinds=set();total=proposals=0
+    for kind,delta,notice,status in qs.order_by().values_list('kind','delta','notice','item__status'):
+        total+=1
+        proposals+=int(notice=='quote' and status=='pending')
+        delta=delta or {}
+        if not alerts and delta.get('full_unchanged'):
+            counts['بازگشت به وضعیت فهرست کامل قبلی']+=1;kinds.add('restored');continue
+        if alerts:delta=delta.get('latest',delta)
+        kind=delta.get('kind',kind)
+        if kind in LIFECYCLE or not delta:
+            counts[KIND_LABELS[kind]]+=1;kinds.add(kind)
+        else:
+            fields=delta['fields']
+            counts.update(label for label,_,_ in grouped_fields(fields))
+            kinds.update('price' if k in PRICE_FIELDS else k for k in fields)
+    title={'eta':'تغییر زمان تقریبی تکمیل','price':'تغییر قیمت منبع','added':'محصولات تازهٔ منبع',
+           'removed':'حذف از فهرست منبع','available':'تغییر موجودی منبع','basis':'تغییر مبنای قیمت'}.get(next(iter(kinds))) if len(kinds)==1 else None
+    summary=' · '.join(f'{label}: {fa_number(n)}' for label,n in counts.items())
+    return {'title':title or 'تغییرات محصولات منبع','proposals':proposals,'total':total,
+            'text':(f'تغییر در {fa_number(total)} محصول منبع · '+summary if total else 'تغییری در فهرست منبع ثبت نشد.')}
 
 
 def overview(batch,*,alerts=False):
-    qs=batch.changes.exclude(notice='') if alerts else batch.changes
-    counts=Counter()
-    for kind,delta in qs.order_by().values_list('kind','delta'):
-        delta=delta or {}
-        if alerts:delta=delta.get('latest',delta)
-        kind=delta.get('kind',kind)
-        if kind in LIFECYCLE or not delta:counts[KIND_LABELS[kind]]+=1
-        else:counts.update(LABELS[k] for k in delta['fields'] if k in LABELS)
-    return ' · '.join(f'{label}: {fa_number(n)}' for label,n in counts.items()) or 'تغییری در فهرست منبع ثبت نشد.'
+    return change_summary(batch,alerts=alerts)['text']

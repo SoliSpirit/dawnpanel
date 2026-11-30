@@ -6,10 +6,10 @@ from uuid import uuid4
 import requests
 from django.conf import settings
 from django.db import transaction
-from django.urls import reverse
 from django.utils import timezone
 
 from .models import OperationNotice, OrderDelivery, OrderEvent, SiteIssue
+from .notice_links import staff_link
 from .notice_topics import policies,recipients,subscribers,TOPICS
 
 
@@ -31,9 +31,9 @@ def order_message(event):
     if o.status!='pending':text+=f'\nوضعیت فعلی: {o.status_label}'
     # Web-only wallet IDs aren't Telegram chats. Manage those orders on the website.
     rows=approval_buttons(o.pk) if event.channel=='telegram' and o.status=='pending' else []
-    rows.append([{'text':'جزئیات سفارش در مدیریت','url':'https://dawnpanel.ir'+reverse('admin:portal_order_change',args=[o.pk])}])
+    rows.append([{'text':'جزئیات سفارش در مدیریت','url':staff_link('admin:portal_order_change',[o.pk])}])
     if event.channel=='web' and o.status=='pending':
-        rows.append([{'text':'رسیدگی در میز سفارش‌ها','url':'https://dawnpanel.ir'+reverse('admin:requests_desk')}])
+        rows.append([{'text':'رسیدگی در میز سفارش‌ها','url':staff_link('admin:requests_desk')}])
     return {'text':text,'reply_markup':{'inline_keyboard':rows},'link_preview_options':{'is_disabled':True}}
 
 
@@ -58,8 +58,7 @@ def operation_message(event):
     if event.topic=='site_error':
         route=SiteIssue.objects.filter(pk=event.reference).values_list('route',flat=True).first()
         if route:payload['text']+=f'\nمسیر برنامه: {route}'
-        path=reverse('admin:portal_siteissue_change',args=[event.reference])
-        payload['reply_markup']={'inline_keyboard':[[{'text':'بررسی خطا در پنل','url':'https://dawnpanel.ir'+path}]]}
+        payload['reply_markup']={'inline_keyboard':[[{'text':'بررسی خطا در پنل','url':staff_link('admin:portal_siteissue_change',[event.reference])}]]}
     elif event.topic=='web_chat':
         from .chat_notices import desk_link
         payload['reply_markup']={'inline_keyboard':[[{'text':'پاسخ به گفتگو','url':desk_link(event.reference)}]]}

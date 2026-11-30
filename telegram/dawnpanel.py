@@ -1780,7 +1780,14 @@ def mask_phone(phone):
     phone = re.sub(r'\D', '', str(phone or ''))
     if len(phone) >= 6:
         return phone[:2] + '***' + phone[-3:]
-    return phone or 'ثبت نشده'
+    return 'ثبت نشده'
+
+
+def report_order_link(product_id):
+    bot=str(BOT_USERNAME or '').strip().lstrip('@')
+    if re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{4,31}',bot) and re.fullmatch(r'[1-9][0-9]{0,15}',str(product_id)):
+        return f'https://t.me/{bot}?start=plan_{product_id}'
+    return None
 
 async def send_successful_order_report(context, order):
     """Publish the exact-style successful purchase report to the configured report channel."""
@@ -1803,7 +1810,8 @@ async def send_successful_order_report(context, order):
             f'⌛️{now_text}\n\n'
             f'🤖 {html.escape(bot_username)}'
         )
-        report_keyboard = InlineKeyboardMarkup([[make_primary_inline_button('🛒 ثبت سفارش', f'order_{order[3]}')]])
+        url=report_order_link(order[3])
+        report_keyboard = InlineKeyboardMarkup([[InlineKeyboardButton('🛒 ثبت سفارش',url=url)]]) if url else None
         await context.bot.send_message(chat_id=report_channel_id, text=report, parse_mode='HTML', reply_markup=report_keyboard)
         logger.info('successful order report sent order=%s channel=%s', order[0], report_channel_id)
         return True
@@ -4338,8 +4346,7 @@ async def accept_rules_callback(update: Update, context: ContextTypes.DEFAULT_TY
     user=query.from_user
     if is_user_banned(user.id)[0]:
         await query.answer("⛔️ حساب شما مسدود است.", show_alert=True); return
-    # عضویت کانال را فقط اگر کانال تنظیم شده بررسی کن
-    if REQUIRED_CHANNEL_ID:
+    if REQUIRED_CHANNEL_ID and setting_enabled('require_channel_membership',True):
         try:
             member=await context.bot.get_chat_member(REQUIRED_CHANNEL_ID,user.id)
             if member.status not in ['member','administrator','creator']:
@@ -4363,6 +4370,7 @@ async def accept_rules_callback(update: Update, context: ContextTypes.DEFAULT_TY
             logger.exception("failed notifying referrer=%s referred=%s", referrer_id, user.id)
     context.user_data.pop('referrer_id', None)
     await query.message.delete()
+    if await resume_report_order(update,context):return
     await context.bot.send_message(user.id, get_welcome_text(user), reply_markup=get_main_menu(), parse_mode="HTML")
 
 async def check_channel_membership(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
@@ -4431,6 +4439,7 @@ async def check_membership_callback(update: Update, context: ContextTypes.DEFAUL
                 logger.exception("failed notifying referrer=%s referred=%s", referrer_id, user.id)
         context.user_data.pop('referrer_id', None)
         await query.message.delete()
+        if await resume_report_order(update,context):return
         await context.bot.send_message(chat_id=query.message.chat_id, text=get_welcome_text(user), reply_markup=get_main_menu(), parse_mode="HTML")
     else:
         await query.answer("❌ هنوز عضو نشده‌اید!", show_alert=True)
@@ -4775,15 +4784,34 @@ async def show_product_photo(query, product_id, name, details, keyboard):
 
 async def order_product_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
+    product_id = int(query.data.split("_")[1])
+    if update.effective_chat.type!='private' or update.effective_chat.id!=update.effective_user.id:
+        # Already-posted channel reports used a callback. Never delete or
+        # reply to the shared channel post while opening a buyer's private form.
+        url=report_order_link(product_id)
+        if url:await query.answer(url=url)
+        else:await query.answer('برای ثبت سفارش، ربات را در گفتگوی خصوصی باز کنید.',show_alert=True)
+        return
     is_banned, _ = is_user_banned(update.effective_user.id)
     if is_banned: await query.answer("⛔️ حساب شما مسدود است.", show_alert=True); return
 
     await query.answer()
     await query.message.delete()
 
-    product_id = int(query.data.split("_")[1])
+    await prompt_product_order(update,context,product_id)
+
+
+async def resume_report_order(update,context):
+    if update.effective_chat.type!='private' or update.effective_chat.id!=update.effective_user.id:return False
+    pk=context.user_data.pop('report_plan',None)
+    if pk is None:return False
+    await prompt_product_order(update,context,pk)
+    return True
+
+
+async def prompt_product_order(update,context,product_id):
     product = get_product(product_id)
-    if not product: await query.message.reply_text("❌ محصول یافت نشد.", reply_markup=get_main_menu()); return
+    if not product: await context.bot.send_message(update.effective_user.id,"❌ این محصول در ربات در دسترس نیست.", reply_markup=get_main_menu()); return
 
     pricing = await order_pricing(update, product_id)
     if pricing is None: return
@@ -4804,7 +4832,7 @@ async def order_product_callback(update: Update, context: ContextTypes.DEFAULT_T
     else: message += "\n⚠️ موجودی کافی نیست.\n"
 
     message += "\n👈 تعداد مورد نظر را ارسال کنید:"
-    await query.message.reply_text(message, reply_markup=get_back_keyboard(), parse_mode="HTML")
+    await context.bot.send_message(user.id,message, reply_markup=get_back_keyboard(), parse_mode="HTML")
 
 # ==================== پیگیری ====================
 async def show_tracking_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -5298,22 +5326,25 @@ async def confirm_order_callback(update: Update, context: ContextTypes.DEFAULT_T
         await query.answer("❌ سفارش پیدا نشد.", show_alert=True); return
     if order[9] != 'pending':
         await query.answer("⚠️ این سفارش قبلاً تعیین تکلیف شده است.", show_alert=True); return
-    if not await asyncio.to_thread(integration.transition, order_id, 'confirmed',admin_id=update.effective_user.id):
-        return
+    channel=await asyncio.to_thread(integration.transition, order_id, 'confirmed',admin_id=update.effective_user.id)
+    if not channel:return
+    warning=''
+    if channel=='telegram':
+        try:
+            date_part,time_part=get_jalali_datetime().split(" - ",1)
+            await context.bot.send_message(
+                chat_id=order[2],
+                text=(f"♻️ سفارش شما با کد پیگیری <code>{html.escape(str(order[1]))}</code> "
+                      f"در تاریخ {html.escape(date_part)} و ساعت {html.escape(time_part)} تایید شد و به زودی انجام میشود !\n\n"
+                      "👈 لطفا تا زمان انجام سفارش خود صبور باشید."),parse_mode="HTML")
+        except Exception:
+            logger.warning('buyer confirmation was not acknowledged for order=%s',order_id)
+        # Public purchase reporting must not depend on the buyer accepting DMs.
+        if not await send_successful_order_report(context,order):
+            warning='\nارسال گزارش خرید به کانال تأیید نشد.'
     try:
-        now_text = get_jalali_datetime()
-        date_part, time_part = now_text.split(" - ", 1)
-        await context.bot.send_message(
-            chat_id=order[2],
-            text=(f"♻️ سفارش شما با کد پیگیری <code>{html.escape(str(order[1]))}</code> "
-                  f"در تاریخ {html.escape(date_part)} و ساعت {html.escape(time_part)} تایید شد و به زودی انجام میشود !\n\n"
-                  "👈 لطفا تا زمان انجام سفارش خود صبور باشید."),
-            parse_mode="HTML"
-        )
-        # The report channel receives the successful-purchase report immediately after admin confirmation.
-        await send_successful_order_report(context, order)
         await query.edit_message_text(
-            html.escape(query.message.text) + "\n\n✅ تایید شد - در حال انجام",
+            html.escape(query.message.text) + "\n\n✅ تایید شد - در حال انجام"+warning,
             reply_markup=get_order_completion_keyboard(order_id),
             parse_mode="HTML"
         )
@@ -10884,16 +10915,15 @@ def get_broadcast_target_count(target, threshold=None):
 
 def get_broadcast_target_users(target, threshold=None):
     conn = get_db_connection()
-    if not conn: return []
+    if not conn: raise RuntimeError('Broadcast audience unavailable')
     cur = None
     try:
         cur = conn.cursor()
         condition, params = get_broadcast_target_condition(target, threshold)
-        cur.execute(f"SELECT user_id FROM users WHERE {condition} ORDER BY user_id", tuple(params))
+        cur.execute(f"SELECT user_id FROM users WHERE user_id > 0 AND ({condition}) ORDER BY user_id", tuple(params))
         return [int(r[0]) for r in cur.fetchall()]
     except Exception:
-        logger.exception("broadcast target users failed target=%s", target)
-        return []
+        raise RuntimeError('Broadcast audience unavailable') from None
     finally:
         try: cur.close(); conn.close()
         except Exception: pass
@@ -11080,7 +11110,7 @@ async def handle_admin_broadcast(update: Update, context: ContextTypes.DEFAULT_T
 
     msg = update.effective_message
     text = msg.text if msg and msg.text is not None else None
-    if text and text.split()[0].split('@')[0].lower() in ["/start", "/cancel"]:
+    if text and text.strip() and text.split()[0].split('@')[0].lower() in ["/start", "/cancel"]:
         return await cancel_operation(update, context)
 
     targets = list(context.user_data.get('broadcast_targets', []))
@@ -11103,10 +11133,13 @@ async def handle_admin_broadcast(update: Update, context: ContextTypes.DEFAULT_T
         try:
             user_ids.update(get_broadcast_target_users(target, target_threshold))
         except Exception:
-            logger.exception('failed getting broadcast users target=%s', target)
+            logger.warning('failed getting broadcast audience target=%s',target)
+            clear_broadcast(context)
+            await msg.reply_text('فهرست مخاطبان کامل دریافت نشد؛ هیچ پیامی ارسال نشد.')
+            return ConversationHandler.END
     user_ids = list(user_ids)
 
-    success = failed = blocked = 0
+    success = failed = blocked = pinned = 0
     for uid in user_ids:
         try:
             if mode == 'forward':
@@ -11123,6 +11156,7 @@ async def handle_admin_broadcast(update: Update, context: ContextTypes.DEFAULT_T
                     await context.bot.pin_chat_message(
                         chat_id=uid, message_id=sent_message.message_id, disable_notification=True
                     )
+                    pinned+=1
                 except Exception as pin_error:
                     # پین در گفت‌وگوی خصوصی معمولاً توسط تلگرام مجاز نیست؛ ارسال پیام موفق محسوب می‌شود.
                     logger.info('broadcast pin skipped user=%s error=%s', uid, pin_error)
@@ -11130,7 +11164,7 @@ async def handle_admin_broadcast(update: Update, context: ContextTypes.DEFAULT_T
         except Exception as e:
             failed += 1
             err = str(e).lower()
-            if 'forbidden' in err or 'bot was blocked' in err or 'user is deactivated' in err:
+            if 'bot was blocked' in err or 'user is deactivated' in err:
                 blocked += 1
                 try:
                     mark_user_blocked(uid)
@@ -11139,7 +11173,7 @@ async def handle_admin_broadcast(update: Update, context: ContextTypes.DEFAULT_T
             logger.warning('broadcast failed user=%s error=%s', uid, e)
 
     mode_text = 'فوروارد' if mode == 'forward' else 'کپی'
-    pin_text = 'فعال' if should_pin else 'غیرفعال'
+    pin_text = f'{pinned:,} از {success:,} پیام ارسالی' if should_pin else 'درخواست نشده'
     group_names = {
         'all':'همه کاربران','active':'کاربران فعال','verified':'کاربران احراز‌شده',
         'unverified':'کاربران احراز‌نشده','rules_pending':'تأیید نکرده‌های قوانین',
@@ -11158,7 +11192,7 @@ async def handle_admin_broadcast(update: Update, context: ContextTypes.DEFAULT_T
         f'📌 <b>پین پیام:</b> {pin_text}\n'
         f'✅ <b>موفق:</b> {success:,}\n'
         f'❌ <b>ناموفق:</b> {failed:,}\n'
-        f'🚫 <b>بلاک‌کننده‌های شناسایی‌شده:</b> {blocked:,}'
+        f'🚫 <b>ربات مسدود یا حساب غیرفعال:</b> {blocked:,}'
     )
 
     await integration.admin_action(update.effective_user.id,'broadcast')
@@ -11172,9 +11206,13 @@ async def handle_admin_broadcast(update: Update, context: ContextTypes.DEFAULT_T
     except Exception:
         logger.exception('failed sending broadcast report to admin=%s', update.effective_user.id)
 
-    for key in ('admin_state','broadcast_target','broadcast_targets','broadcast_threshold','broadcast_ref_threshold','broadcast_threshold_target','broadcast_mode','broadcast_pin'):
-        context.user_data.pop(key, None)
+    clear_broadcast(context)
     return ConversationHandler.END
+
+
+def clear_broadcast(context):
+    for key in ('admin_state','broadcast_target','broadcast_targets','broadcast_threshold','broadcast_ref_threshold','broadcast_threshold_target','broadcast_mode','broadcast_pin'):
+        context.user_data.pop(key,None)
 
 def create_admin_panel_handler():
     return ConversationHandler(
@@ -11885,7 +11923,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
     referrer_id = None
-    if context.args and re.fullmatch(r'[A-Za-z0-9_-]{1,50}',context.args[0].strip()):
+    plan=re.fullmatch(r'plan_([1-9][0-9]{0,15})',context.args[0]) if context.args else None
+    if plan and update.effective_chat.type=='private' and update.effective_chat.id==user.id:
+        context.user_data['report_plan']=int(plan[1])
+    elif not plan and context.args and re.fullmatch(r'[A-Za-z0-9_-]{1,50}',context.args[0].strip()):
         referral=get_referrer_info_by_code(context.args[0].strip())
         if referral and int(referral['user_id'])!=user.id:
             referrer_id=int(referral['user_id'])
@@ -11948,6 +11989,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 logger.exception("failed notifying referrer=%s referred=%s", referrer_id, user.id)
         context.user_data.pop('referrer_id', None)
 
+    if await resume_report_order(update,context):return
     welcome_text = get_welcome_text(user)
     await update.message.reply_text(
         welcome_text,
@@ -11999,7 +12041,7 @@ async def catalog_changes_callback(update,context):
     except Exception:
         await q.message.reply_text('این گزارش در دسترس نیست. از پنل، فهرست گزارش‌ها را دوباره باز کنید.');return
     kb=InlineKeyboardMarkup([[InlineKeyboardButton(**b) for b in row] for row in payload['reply_markup']['inline_keyboard']])
-    try:await q.edit_message_text(payload['text'],reply_markup=kb,parse_mode='HTML')
+    try:await q.edit_message_text(payload['text'],reply_markup=kb,parse_mode='HTML',disable_web_page_preview=True)
     except BadRequest as exc:
         if 'not modified' not in str(exc).lower():raise
 
@@ -12030,7 +12072,7 @@ async def price_review_callback(update,context):
         except Exception:
             await query.message.reply_text('پاسخ این درخواست در دسترس نیست. وضعیت پیشنهاد را در گزارش جاری ببینید.');return
         kb=payload.get('reply_markup',{}).get('inline_keyboard',[])
-        try:await query.edit_message_text(payload['text'],parse_mode=payload.get('parse_mode'),reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(**x) for x in row] for row in kb]))
+        try:await query.edit_message_text(payload['text'],parse_mode=payload.get('parse_mode'),disable_web_page_preview=True,reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(**x) for x in row] for row in kb]))
         except BadRequest as exc:
             if 'not modified' not in str(exc).lower():raise
     finally:_busy_price_messages.discard(key)

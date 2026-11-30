@@ -39,6 +39,12 @@ only that subscriber and that original private delivery can act on the result.
 Targeted checks record only their selected IDs. The next complete check still
 records its full-feed delta, but does not send an already observed transition
 a second time. Monitoring never applies a selling price or rewrites a SKU.
+If a one-off check saw an intermediate price and the next full scan returns to
+the previous full-feed state, the alert describes the intermediate change and
+the archive labels the full-feed comparison as unchanged. If an offer is then
+removed, its last targeted quote and its previous full-feed quote are retained
+in their respective contexts. An unknown historical amount is not filled from
+the current source price.
 
 In the private bot `/panel`, **تغییرات منابع** browses report history natively.
 **مدیریت محصولات → لیست محصولات** exposes fixed pre-tax prices and

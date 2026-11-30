@@ -127,6 +127,24 @@ observed price, in the current-price editor and on the Telegram detail card. The
 digest links its first example and the emailed CSV includes a per-row URL.
 Premstore variation links keep their plan parameters when supplied.
 
+Report links sent outside the site first open the normal login with a local
+return destination, including the selected row and its inline editor. A staff
+session with the appropriate permissions is required at the destination.
+The digest heading describes the observed change (for example delivery time,
+availability or price). Counts are distinct source IDs per report; identical
+old/new price pairs from multiple supplier columns share a display line, but
+the CSV retains every observed field. A proposal's original status and its
+current eligibility, including any intervening merchant price edit, are distinct.
+The supplier CSV flags fresh proposals separately from an older pending price
+on an informational change, and includes conditional/comparison-limit notes.
+
+The public bot purchase report is issued on confirmation of a Telegram order.
+It uses the paid order amounts and a private `start=plan_<id>` link. A failed
+buyer DM does not skip the channel report; an unacknowledged channel send is
+shown to the confirming admin. Repeating confirmation does not post again.
+The broadcast completion summary reports actual sends and pin acknowledgements;
+failure to load an entire selected audience stops the run before sending.
+
 ## Website errors
 
 `/admin/portal/siteissue/` groups application HTTP 5xx errors and service

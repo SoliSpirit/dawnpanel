@@ -649,6 +649,31 @@ class SourceChange(models.Model):
         from .catalog_changes import field_rows
         return field_rows(self,alert=True) if self.delta and 'latest' in self.delta else []
 
+    @property
+    def display_rows(self):
+        from .catalog_changes import display_fields
+        return display_fields(self)
+
+    @property
+    def display_alert_rows(self):
+        from .catalog_changes import display_fields
+        return display_fields(self,alert=True)
+
+    @property
+    def alert_label(self):
+        return (self.delta or {}).get('latest',{}).get('label',self.label)
+
+    @property
+    def alert_page(self):
+        return (self.delta or {}).get('latest',{}).get('page',self.page_url)
+
+    @property
+    def alert_quote(self):
+        from .catalog_changes import previous_quote
+        before,units,available=previous_quote(self,alert=True)
+        return {'before':before,'old_units':units,'was_available':available,
+                'after':self.after,'new_units':self.new_units,'available':self.available}
+
 
 class ProductInventory(models.Model):
     """No sidecar means unlimited, like the original shop; units are order quantities."""

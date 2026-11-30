@@ -1,21 +1,22 @@
 """Mobile Telegram review: one digest, a short index, then one price comparison."""
-from html import escape
+from html import escape,unescape
 import re
 from time import monotonic
 
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import Count
-from django.urls import reverse
+from django.utils.encoding import iri_to_uri
 
 from .models import OrderDelivery, PriceReviewBatch
 from .notice_topics import subscribers,recipients
+from .notice_links import staff_link
 from .pack_basis import pack_change
 from .price_sync import sync_source
 from .pricing import BusinessError
-from .review_queue import NAMES, batch_url, decide, digest_rows, display_row, live_pending
+from .review_queue import NAMES, batch_url, decide, digest_rows, display_row, live_pending,merchant_still_matches
 from .supplier_clients import SupplierError
-from .catalog_changes import changed_title,field_rows,overview
+from .catalog_changes import PRICE_FIELDS,change_summary,changed_title,display_fields,excerpt_pair,observed_fields,overview,previous_quote
 from .templatetags.ui import fa_datetime, fa_number
 
 PER_PAGE = 5
@@ -26,14 +27,20 @@ def button(batch, action, title, *, page=1, item=0):
     return {'text':title, 'callback_data':f'pr:{batch.pk}:{page}:{action}:{item}'}
 
 
-def name(item, limit):
+def name(item, limit, *, alert=False):
     # Keep Persian half spaces, but don't let pasted direction controls reorder prices.
-    text=' '.join(re.sub(r'[\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]', ' ', item.label).split())
+    text=' '.join(re.sub(r'[\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]', ' ', item.alert_label if alert else item.label).split())
     return escape(text if len(text)<=limit else text[:limit-1].rstrip()+'…', quote=False)
 
 
 def packet(lines, keyboard):
-    return {'text':'\n'.join(lines), 'parse_mode':'HTML', 'reply_markup':{'inline_keyboard':keyboard}}
+    return {'text':'\n'.join(lines), 'parse_mode':'HTML', 'reply_markup':{'inline_keyboard':keyboard},
+            'link_preview_options':{'is_disabled':True}}
+
+
+def visible_units(line):
+    # Count user-visible UTF-16 units; HTML entities and our <b> tags are not content.
+    return len(unescape(re.sub(r'</?b>', '', line)).encode('utf-16-le'))//2
 
 
 def money(v):
@@ -47,13 +54,13 @@ def comparison_lines(c):
         if o['price'] is not None:lines.append(f'{money(o["price"])} تومان برای {money(o["feed_units"])} عدد طبق منبع')
         if o['unit_source']:lines.append(o['unit_source']+(f' · {money(o["units"])} عدد' if o['units'] else ''))
         if 'normalized' in o:lines.append(f'برای {money(c["common"])} عدد: {money(o["normalized"])} تومان')
-        lines.append(o['stock']+' · '+(o['when'] or 'بدون تاریخ')+(' · قدیمی' if o['stale'] else ''))
-    return [*lines,'',c['summary'],*([c['conditional']] if c.get('conditional') else [])]
+        lines.append(o['stock']+' · '+(o['when'] or 'بدون تاریخ')+(' · قدیمی' if o['stale'] else '')+
+                     (' · آخرین بررسی کامل ناموفق' if o.get('failed') else ''))
+    return [*lines,'',c['summary'],*([c['conditional']] if c.get('conditional') else []),
+            *(['مقایسهٔ نرخ است؛ این تعداد خارج از محدودهٔ سفارش یکی از منابع است.'] if c.get('limit_note') else [])]
 
 
 def current_suppliers(pk,uid,chat,kind):
-    from urllib.parse import urlencode
-    from django.utils.encoding import iri_to_uri
     from .models import Product,SourceProduct
     from .supplier_compare import SOURCES,product_comparison
     if kind!='private' or chat!=uid or uid not in recipients():raise PermissionDenied
@@ -66,8 +73,7 @@ def current_suppliers(pk,uid,chat,kind):
         lines+=['منبع اصلی این محصول: '+SOURCES[link.source],'',*comparison_lines(c)]
         for o in c['offers']:
             if o['url']:keys.append([{'text':'صفحهٔ پلن در '+o['supplier'],'url':iri_to_uri(o['url'])}])
-        target=reverse('admin:supplier_comparison',args=[pk])
-        keys.append([{'text':'تنظیم تطبیق در پنل مدیریت','url':'https://dawnpanel.ir/login/?'+urlencode({'next':target})}])
+        keys.append([{'text':'تنظیم تطبیق در پنل مدیریت','url':staff_link('admin:supplier_comparison',[pk])}])
     else:lines.append('بدون منبع متصل؛ قیمت این محصول در فروشگاه تعیین می‌شود.')
     return packet(lines,[*keys,[{'text':'مشخصات محصول','callback_data':f'aproductdetail_{pk}'}]])
 
@@ -75,8 +81,8 @@ def current_suppliers(pk,uid,chat,kind):
 def web(batch, item=None, *, editable=False):
     url=batch_url(batch.pk)
     if item:
-        if editable:url+=f'?item={item.pk}#item-{item.pk}'
-        else:url='https://dawnpanel.ir'+reverse('admin:current_sale_price',args=[batch.pk,item.pk])
+        if editable:url=batch_url(batch.pk,query={'item':item.pk},fragment=f'edit-item-{item.pk}')
+        else:url=staff_link('admin:current_sale_price',[batch.pk,item.pk])
     return {'text':'ویرایش قیمت در سایت' if item else 'باز کردن گزارش در سایت','url':url}
 
 
@@ -103,19 +109,22 @@ def digest(batch, notice=''):
     qs=digest_rows(batch,live_pending(batch))
     counts=list(qs.order_by('source').values('source').annotate(n=Count('pk')))
     n=sum(r['n'] for r in counts)
-    lines=[f'<b>گزارش قیمت {fa_number(batch.pk)}</b>', fa_datetime(batch.created_at), '']
-    if scoped or batch.catalog_sources:lines+=[overview(batch,alerts=scoped),'']
+    summary=change_summary(batch,alerts=scoped)
+    title=summary['title'] if summary['total'] else 'بررسی قیمت منابع'
+    lines=[f'<b>{title} · گزارش {fa_number(batch.pk)}</b>', fa_datetime(batch.created_at), '']
+    if scoped or batch.catalog_sources:lines+=[summary['text'],'']
+    if scoped and summary['proposals']!=n:lines.append(f'پیشنهاد تازه هنگام ثبت گزارش: {fa_number(summary["proposals"])}')
     lines+=[
-           f'<b>{fa_number(n)} پیشنهاد قیمت منتظر تأیید</b>' if n else 'این تغییرات پیشنهاد قیمتِ منتظر تأیید ندارند.']
+           f'<b>{fa_number(n)} پیشنهاد قیمت منتظر تأیید</b>' if n else 'اکنون پیشنهاد قیمت قابل تأییدی در این بخش نیست.']
     if counts:lines.append('  ·  '.join(f'{escape(NAMES.get(r["source"],r["source"]))}: {fa_number(r["n"])}' for r in counts))
     first=qs.select_related('link').first() if n else None
     keys=[]
     events=changed if scoped else batch.changes
     for e in events.order_by('pk')[:3]:
-        lines+=['',f'<b>{name(e,64)}</b> · {NAMES.get(e.source,e.source)}',delta_amount(e,alert=scoped,brief=True)]
+        lines+=['',f'<b>{name(e,64,alert=scoped)}</b> · {NAMES.get(e.source,e.source)} #{escape(e.external_id)}',delta_amount(e,alert=scoped,brief=True)]
     if first:
         i=display_row(first)
-        lines+=['','<b>اولین پیشنهاد</b>',name(i,80),
+        lines+=['','<b>اولین پیشنهاد</b>',name(i,80)+' · '+i.source_label+' #'+escape(i.link.external_id),
                 f'هر {money(i.units)} عدد · تومان، پیش از مالیات',
                 f'فروش هنگام بررسی: {money(i.sale_before)}',f'فروش پیشنهادی: <b>{money(i.sale_after)}</b>']
         keys.extend(item_controls(batch,i,'h'))
@@ -154,20 +163,32 @@ def index(batch,number,pending,notice=''):
 
 def delta_amount(e,*,alert=False,brief=False):
     def pack(price,units):return f'{money(price)} تومان / {money(units)} عدد'
-    fields=field_rows(e,alert=alert)
+    if not alert and (e.delta or {}).get('full_unchanged'):
+        return 'بدون تغییر نسبت به فهرست کامل قبلی.\nاز آخرین بررسی تکی:\n'+delta_amount(e,alert=True,brief=brief)
+    before,units,_=previous_quote(e,alert=alert)
+    fields=display_fields(e,alert=alert)
     if fields:
         # Telegram limits messages after parsing HTML. Keep room for the
         # keyboard context, both supplier comparisons and supplementary emoji.
         limit=32 if brief else min(90, max(12,760//len(fields)))
-        def value(v):return escape(v if len(v)<=limit else v[:limit-1]+'…',quote=False)
-        parts=[f'{field}: {value(a)} ← <b>{value(b)}</b>' for field,a,b in (fields[:3] if brief else fields)]
-        if brief and len(fields)>3:parts.append(f'و {money(len(fields)-3)} تغییر دیگر')
+        parts=[]
+        used=0
+        for field,a,b in (fields[:3] if brief else fields):
+            a,b=excerpt_pair(a,b,limit)
+            line=f'{field}: {escape(a,quote=False)} ← <b>{escape(b,quote=False)}</b>'
+            used+=visible_units(line)+1
+            if used>(350 if brief else 1900):break
+            parts.append(line)
+        if len(fields)>len(parts):parts.append(f'و {money(len(fields)-len(parts))} تغییر دیگر در پنل')
         if len(fields)==1 and fields[0][0]=='حضور در فهرست':
             if e.after is not None:parts.append('قیمت: '+pack(e.after,e.new_units)+(' · موجود' if e.available else ' · ناموجود'))
-            elif e.before is not None:parts.append('آخرین قیمت: '+pack(e.before,e.old_units))
+            elif before is not None:parts.append('آخرین قیمت: '+pack(before,units))
+        elif e.new_units and any(k in observed_fields(e,alert) for k in PRICE_FIELDS):
+            if units and units!=e.new_units:parts.append(f'مبنای قبلی: {money(units)} عدد · مبنای تازه: {money(e.new_units)} عدد')
+            else:parts.append(f'قیمت منبع برای هر {money(e.new_units)} عدد است.')
         return '\n'.join(parts)
     parts=[]
-    if e.before is not None:parts.append('قبلی: '+pack(e.before,e.old_units))
+    if before is not None:parts.append('قبلی: '+pack(before,units))
     if e.after is not None:parts.append('تازه: '+pack(e.after,e.new_units)+(' · موجود' if e.available else ' · ناموجود'))
     else:parts.append('دیگر در فهرست منبع نیست.')
     return '\n'.join(parts)
@@ -179,22 +200,21 @@ def change_cards(batch,number,target,*,alerts=False):
         e=events.filter(pk=target).first()
         if not e:raise PermissionDenied
         keys=[]
-        if e.page_url:keys.append([{'text':'صفحهٔ منبع','url':e.page_url}])
-        from urllib.parse import urlencode
-        path=reverse('admin:price_review',args=[batch.pk],query={'event':e.pk})
-        label='بررسی و افزودن همین محصول در پنل' if not e.item_id and e.kind in ('added','discovered') else 'متن کامل تغییر در پنل'
-        keys.append([{'text':label,'url':'https://dawnpanel.ir/login/?'+urlencode({'next':path})}])
+        page_url=e.alert_page if alerts else e.page_url
+        if page_url:keys.append([{'text':'صفحهٔ منبع','url':iri_to_uri(page_url)}])
+        keys.append([{'text':'بررسی همین تغییر در پنل','url':batch_url(batch.pk,query={'event':e.pk})}])
         if e.item_id:keys.append([button(batch,'detaila','مقایسه و بررسی قیمت فروش',item=e.item_id)])
         keys.append([button(batch,'events','بازگشت به تغییرات',page=number)])
         c=(batch.supplier_comparisons or {}).get(str(e.item.link_id) if e.item_id else f'e:{e.pk}')
-        return packet([f'<b>{name(e,100)}</b>',NAMES.get(e.source,e.source),
+        return packet([f'<b>{name(e,100,alert=alerts)}</b>',NAMES.get(e.source,e.source),
                        'شناسهٔ منبع: '+escape(e.external_id),'',delta_amount(e,alert=alerts),
                        *(['','<b>مقایسه هنگام بستن گزارش</b>',*comparison_lines(c)] if c else [])],keys)
     page=Paginator(events,PER_PAGE).get_page(number)
     lines=[f'<b>تغییرات منبع · گزارش {money(batch.pk)}</b>',overview(batch,alerts=alerts),f'صفحهٔ {money(page.number)} از {money(page.paginator.num_pages)}','']
     choices=[]
     for n,e in enumerate(page,page.start_index()):
-        lines.append(f'{money(n)}. {name(e,54)} · {changed_title(e,alert=alerts)}')
+        title=changed_title(e,alert=alerts)
+        lines.append(f'{money(n)}. {name(e,54,alert=alerts)} · {title if len(title)<=95 else title[:94]+"…"}')
         choices.append(button(batch,'event',money(n),page=page.number,item=e.pk))
     keys=[choices] if choices else []
     nav=[]
@@ -221,10 +241,8 @@ def requested_changes(user,data):
     b=batches.filter(pk=pk).first()
     if not b:raise BusinessError('این گزارش دیگر در دسترس نیست.')
     listing={'text':'فهرست گزارش‌ها','callback_data':'cd:0:1:0'}
-    from urllib.parse import urlencode
     def open_report(item=0):
-        path=reverse('admin:price_review',args=[pk])+('?item='+str(item) if item else '')
-        return {'text':'مقایسه و تصمیم‌گیری در پنل','url':'https://dawnpanel.ir/login/?'+urlencode({'next':path})}
+        return {'text':'مقایسه و تصمیم‌گیری در پنل','url':batch_url(pk,query={'item':item} if item else None)}
     if not b.catalog_sources and not b.changes.exists():return packet([f'گزارش {money(pk)}','این گزارش تغییر ثبت‌شده‌ای در فهرست منبع ندارد.'],[[open_report()],[listing]])
     card=change_cards(b,page,target)
     for buttons in card['reply_markup']['inline_keyboard']:
@@ -237,10 +255,10 @@ def requested_changes(user,data):
     if not target:card['reply_markup']['inline_keyboard'].insert(-1,[open_report()])
     return card
 def detail_card(batch,pk,page,pending,*,notice=''):
-    item=batch.items.select_related('link').filter(pk=pk).first()
+    item=batch.items.select_related('link').annotate(merchant_matches=merchant_still_matches()).filter(pk=pk).first()
     if not item:raise BusinessError('محصول در این گزارش نیست.')
     i=display_row(item)
-    lines=[f'<b>{name(i,110)}</b>',f'{escape(i.source_label)} · گزارش {fa_number(batch.pk)}']
+    lines=[f'<b>{name(i,110)}</b>',f'{escape(i.source_label)} #{escape(i.link.external_id)} · گزارش {fa_number(batch.pk)}']
     if batch.kind=='recheck':lines+=['بررسی مجدد · '+fa_datetime(i.observed_at)]
     if batch.kind=='recheck' and (e:=batch.changes.filter(item=i).first()):
         lines+=['',delta_amount(e,alert=True,brief=True)]
@@ -249,12 +267,14 @@ def detail_card(batch,pk,page,pending,*,notice=''):
     lines+=[i.current_label]
     if notice:lines+=['',notice]
     before=f' · هر {money(i.before_units)} عدد' if i.before_units and i.before_units!=i.units else ''
+    if i.sale_before is not None and not i.before_units:before=' · مبنای فروش ثبت نشده'
     lines+=['','<b>فروش پیش از مالیات</b> · تومان',f'هنگام بررسی: {money(i.sale_before)}{before}']
     if i.sale_after is not None:
         label={'applied':'تأییدشده','rejected':'پیشنهاد ردشده'}.get(i.decision,'پیشنهادی')
         lines.append(f'{label}: <b>{money(i.sale_after)}</b>')
     lines+=['','<b>قیمت منبع</b> · تومان']
     prev=f' · هر {money(i.previous_units)} عدد' if i.previous_units and i.previous_units!=i.units else ''
+    if i.previous is not None and not i.previous_units:prev=' · مبنای قبلی ثبت نشده'
     if i.previous==i.observed and i.observed is not None and not prev:lines.append(f'بدون تغییر: {money(i.observed)}')
     else:lines.extend([f'قبلی: {money(i.previous)}{prev}',f'تازه: {money(i.observed)}'])
     if c:=(batch.supplier_comparisons or {}).get(str(i.link_id)):
@@ -320,7 +340,7 @@ def pack_card(batch,pk,action,user):
                 f'سفارش {money(d["min_order"])} عددی با مالیات: از {money(d["before"])} به <b>{money(d["after"])} تومان</b>.']
         return packet(lines,[[button(batch,code+'_'+d['proof'],'ثبت مبنای قیمت',item=pk)],[button(batch,'basis','بازگشت',item=pk)]])
     keys=[[button(batch,'u1','تکی · ۱ عدد',item=pk),button(batch,'uk','بستهٔ ۱٬۰۰۰ عددی',item=pk)],
-          [{'text':'تعداد دلخواه در سایت','url':'https://dawnpanel.ir'+reverse('admin:pack_editor',args=[i.product_id])}]]
+           [{'text':'تعداد دلخواه در سایت','url':staff_link('admin:pack_editor',[i.product_id])}]]
     if d['feed']:keys[1].append(button(batch,'uf',f'مبنای منبع · {money(d["feed"])}',item=pk))
     return packet(lines+['','تعداد مبنای قیمت را برای پیش‌نمایش انتخاب کن:'],[*keys,back])
 

@@ -189,7 +189,7 @@ def sync_source(source, *, due_only=False, actor=None, link_ids=None, deadline=N
             for link in links:
                 row = indexed.get(link.external_id)
                 product = products.get(link.product_id)
-                previous=link.last_price or None
+                previous=(link.last_price or None) if link.review_status!='missing' else None
                 previous_units=link.observed_units if previous is not None else None
                 feed_units=row['price_per'] if row else None
                 units=(link.pack_override or feed_units) if row else None

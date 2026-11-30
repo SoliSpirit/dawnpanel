@@ -1,6 +1,7 @@
 {% if e.delta.latest %}
   <strong>از آخرین مشاهده (تغییرات این اعلان)</strong>
-  {% include 'admin/portal/source_delta_part.html' with kind=e.delta.latest.kind rows=e.alert_rows only %}
+  {% include 'admin/portal/source_delta_part.html' with kind=e.delta.latest.kind rows=e.display_alert_rows report=e.alert_quote only %}
   <small>مقایسه با فهرست کامل قبلی:</small>
 {% endif %}
-{% include 'admin/portal/source_delta_part.html' with kind=e.kind rows=e.field_rows report=e only %}
+{% if e.delta.full_unchanged %}<p>وضعیت این شناسه با فهرست کامل قبلی یکسان است؛ تغییر بالا نسبت به بررسی تکی است.</p>
+{% else %}{% include 'admin/portal/source_delta_part.html' with kind=e.kind rows=e.display_rows report=e only %}{% endif %}

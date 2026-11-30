@@ -171,6 +171,7 @@ def change_order(actor,order_id,status,note,*,telegram_admin_id=None):
     order=Order.objects.select_for_update().get(pk=order_id)
     if order.status in ['completed','cancelled','rejected']: raise BusinessError('این سفارش قبلاً نهایی شده است.')
     if status not in ['confirmed','completed','cancelled']: raise BusinessError('وضعیت نامعتبر است.')
+    if status=='confirmed' and order.status!='pending':raise BusinessError('این سفارش دیگر منتظر تأیید نیست.')
     if status=='cancelled':
         wallet=LegacyUser.objects.select_for_update().get(pk=order.user_id)
         wallet.balance+=order.total_price;wallet.save(update_fields=['balance'])
@@ -186,6 +187,7 @@ def change_order(actor,order_id,status,note,*,telegram_admin_id=None):
     details={'status':status,'note':note}
     if telegram_admin_id is not None:details['telegram_admin_id']=telegram_admin_id
     Audit.objects.create(actor=actor,action='order.status',object_ref=str(order.pk),details=details)
+    return order
 
 def zarin_config():
     c=settings.BOT_CONFIG['zarinpal']; base='https://sandbox.zarinpal.com' if c['sandbox'] else 'https://payment.zarinpal.com'
