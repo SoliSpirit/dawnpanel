@@ -180,7 +180,12 @@ class PostAdmin(StateListMixin,AuditedAdmin):
     state_words={'published':('منتشرشده','پیش‌نویس')}
     change_form_template='admin/portal/post/change_form.html'
     list_display=['title','published','author','updated_at'];list_filter=['published'];search_fields=['title'];prepopulated_fields={'slug':('title',)}
-    readonly_fields=['author','created_at','updated_at']
+    readonly_fields=['current_cover','author','created_at','updated_at']
+    @admin.display(description='پیش‌نمایش جلد')
+    def current_cover(self,obj):
+        if not obj or not obj.pk:return 'پس از ذخیره نمایش داده می‌شود.'
+        from .templatetags.storefront import post_image,post_image_alt
+        return format_html('<img src="{}" width="240" height="160" alt="{}">',post_image(obj,width=480),post_image_alt(obj))
     def save_model(self,request,obj,form,change):
         if not obj.pk: obj.author=request.user
         super().save_model(request,obj,form,change)

@@ -3,6 +3,7 @@ from django.db import models
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator, MaxValueValidator
+from .journal_art import COVER_CHOICES
 
 PLATFORMS=[('rubika','روبیکا'),('eitaa','ایتا'),('bale','بله'),('ai','اشتراک هوش مصنوعی'),('telegram','تلگرام'),('other','سایر')]
 WEB_PLATFORMS=('rubika','eitaa','bale','ai')
@@ -241,6 +242,7 @@ class Post(models.Model):
     slug=models.SlugField('نشانی',unique=True,allow_unicode=True,max_length=200)
     summary=models.CharField('خلاصه و توضیح سئو',max_length=160)
     body=models.TextField('متن مقاله')
+    cover_art=models.CharField('تصویر جلد',max_length=24,choices=COVER_CHOICES,blank=True,default='',db_default='')
     published=models.BooleanField('منتشر شده',default=False)
     author=models.ForeignKey(User,on_delete=models.PROTECT)
     created_at=models.DateTimeField(auto_now_add=True)

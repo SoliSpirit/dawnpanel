@@ -96,8 +96,17 @@ def product_image(product,theme='light',width=None):
 @register.simple_tag
 def post_image(post,theme='light',width=None):
     from django.templatetags.static import static
+    from portal.journal_art import cover_asset
+    asset=cover_asset(post.cover_art,small=width==480)
+    if asset:return static(asset)
     kind=['social','ai','hero'][post.pk%3]
     return static('artwork/'+kind+('-light' if theme=='light' else '')+('-480' if width==480 else '')+'.webp')
+
+
+@register.simple_tag
+def post_image_alt(post):
+    from portal.journal_art import COVERS
+    return COVERS[post.cover_art][1] if post.cover_art in COVERS else 'تصویر راهنمای '+post.title
 
 @register.filter
 def storefront_description(product):
