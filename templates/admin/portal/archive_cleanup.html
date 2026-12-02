@@ -1,0 +1,16 @@
+{% extends 'admin/base_site.html' %}{% load static ui %}
+{% block responsive %}{{ block.super }}<link rel="stylesheet" href="{% static 'operator-hub.css' %}">{% endblock %}
+{% block content %}<div class="op-hub"><section class="op-card">
+  <h2>پیش‌نمایش پاک‌سازی</h2>
+  {% if changed %}<p class="errornote" role="alert">فهرست تغییر کرده یا مهلت پیش‌نمایش تمام شده است. چیزی پاک نشد؛ فهرست تازه را بررسی کنید.</p>{% endif %}
+  <p><strong>{{ plan.rows|length|fa_number }} گزارش قابل پاک‌سازی</strong>، شامل {{ plan.quiet|fa_number }} نوبت پایش بدون تغییر.</p>
+  {% if plan.rows %}
+    <p>از {{ plan.items|fa_number }} ردیف بررسی: {{ plan.applied|fa_number }} تأییدشده، {{ plan.rejected|fa_number }} ردشده و {{ plan.undecided|fa_number }} ردیف پیشنهاد بدون تصمیم در همان گزارش.</p>
+    <p>{{ plan.events|fa_number }} ردیف تغییر منبع هم پاک می‌شود؛ {{ plan.drafts|fa_number }} مورد از آن‌ها معرفی محصول بدون تصمیمِ افزودن پیش‌نویس است.</p>
+    <details><summary>شماره و تاریخ گزارش‌هایی که پاک می‌شوند</summary><ul>{% for b in plan.rows reversed %}<li><a href="{% url 'admin:price_review' b.pk %}">گزارش {{ b.pk|fa_number }}</a> · {{ b.created_at|fa_datetime }}{% if b.kind == 'refresh' %} · پایش بدون تغییر{% endif %}</li>{% endfor %}</ul></details>
+  {% endif %}
+  <p>{% if plan.latest %}آخرین گزارش ({{ plan.latest|fa_number }}) نگه داشته می‌شود. {% endif %}{{ plan.protected|fa_number }} گزارش قبلی برای ارسال اعلان، بررسی مجددِ متصل به تلگرام یا رسیدگی به پیشنهاد جاری نگه داشته می‌شود.</p>
+  <p>با تأیید، گزارش‌های فهرست‌شده و جزئیاتشان از بایگانی حذف می‌شوند. قیمت و موجودی محصولات، اطلاعات فعلی منبع و سابقهٔ عملیات مدیر محفوظ می‌ماند.</p>
+  {% if plan.rows %}<form method="post">{% csrf_token %}<input type="hidden" name="stamp" value="{{ stamp }}"><button class="op-primary" type="submit" name="decision" value="clear_archive">تأیید و پاک‌کردن {{ plan.rows|length|fa_number }} گزارش</button></form>{% endif %}
+  <p><a href="{% url 'admin:price_reports_archive' %}">بازگشت به بایگانی</a></p>
+</section></div>{% endblock %}

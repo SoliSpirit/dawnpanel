@@ -31,12 +31,12 @@ def structured_data(context):
             data['sku']=str(product.pk)
             data.pop('serviceType',None)
             data.pop('provider',None)
-            from portal.services import price_for,BusinessError
-            try:
-                price=price_for(product,product.min_order)[0]
-                data['offers']={'@type':'Offer','price':price*10,'priceCurrency':'IRR','url':base+product.get_absolute_url(),'availability':'https://schema.org/InStock','seller':{'@type':'Organization','name':'دان پنل'},'description':'قیمت برای '+str(product.min_order)+' اشتراک طبق شرایط محصول'}
-            except BusinessError:
-                pass
+        if context.get('sold_out') or context.get('orderable'):
+            offer={'@type':'Offer','url':data['url'],'availability':'https://schema.org/'+(
+                'OutOfStock' if context.get('sold_out') else 'InStock'),'seller':{'@type':'Organization','name':'دان پنل'},
+                'description':f'مبلغ برای {product.min_order} عدد طبق شرایط محصول'}
+            if context.get('listed_total') is not None:offer.update(price=context['listed_total']*10,priceCurrency='IRR')
+            data['offers']=offer
     if data['@type']!='Product': data['inLanguage']='fa-IR'
     payload=json.dumps(data,ensure_ascii=False).replace('<','\\u003c').replace('>','\\u003e').replace('&','\\u0026')
     result='<script type="application/ld+json">'+payload+'</script>'

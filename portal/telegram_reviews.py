@@ -300,16 +300,16 @@ def recheck(batch,i,page,view,user_id,message_id,root):
     error=''
     try:
         result=sync_source(i.source,link_ids=[i.link_id],recheck_item=i,telegram_admin_id=user_id,
-                           deadline=monotonic()+35)
+                           reply_binding={'root':root,'recipient':user_id,'message':message_id},deadline=monotonic()+35)
     except BusinessError as exc:error=escape(str(exc))
     except SupplierError:error='دریافت قیمت از منبع موفق نبود. دوباره تلاش کنید.'
     if user_id not in subscribers('price_review'):raise PermissionDenied
-    if error:return detail_card(batch,i.pk,page,view!='a',notice=error)
+    if error:
+        if not batch.items.filter(pk=i.pk).exists():raise BusinessError('این گزارش دیگر در بایگانی نیست.')
+        return detail_card(batch,i.pk,page,view!='a',notice=error)
     fresh=result['review_batch']
     if not result['new_changes']:
         reply=PriceReviewBatch.objects.get(pk=fresh,ready=True,kind='recheck')
-        reply.reply_binding={'root':root,'recipient':user_id,'message':message_id}
-        reply.save(update_fields=['reply_binding'])
         return detail_card(reply,reply.items.get().pk,1,False,notice='بررسی مجدد انجام شد؛ منبع تغییری نکرده است.')
     text=f'تغییر منبع در گزارش {fa_number(fresh)} ثبت شد.'
     return packet(['<b>بررسی مجدد انجام شد</b>',name(i,110),'',text],
@@ -350,7 +350,11 @@ def telegram_action(user_id,chat_id,chat_type,message_id,data):
     if not match or chat_type!='private' or user_id!=chat_id or user_id not in subscribers('price_review'):raise PermissionDenied
     raw_pk,raw_page,action,raw_target=match.groups()
     batch=PriceReviewBatch.objects.filter(pk=int(raw_pk),ready=True).first()
-    if not batch:raise PermissionDenied
+    if not batch:
+        if OrderDelivery.objects.filter(operation__topic='price_review',operation__reference=raw_pk,recipient=user_id,
+                                        state='sent',message_id=message_id).exists():
+            return packet(['این گزارش دیگر در بایگانی نیست.'],[[{'text':'گزارش‌های منبع','callback_data':'cd:0:1:0'}]])
+        raise PermissionDenied
     root=batch.pk
     if batch.reply_binding:
         b=batch.reply_binding

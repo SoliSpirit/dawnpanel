@@ -583,6 +583,63 @@ class SecurityAndCommerceTests(TransactionTestCase):
         self.product.show_on_website=False;self.product.save()
         with self.assertRaises(BusinessError): self.buy()
         self.assertEqual(self.client.get(self.product.get_absolute_url()).status_code,404)
+
+    def test_disappearing_supplier_or_last_local_units_cannot_charge_a_stale_review(self):
+        url=self.product.get_absolute_url()
+        link=SourceProduct.objects.create(product_id=self.product.pk,source='denapanel',external_id='buyer-fixture',
+                                          available=True,last_price=1000)
+        for supplier in (True,False):
+            self.assertTemplateUsed(self.client.post(url,{'quantity':100,'target':'test'}),'review.html')
+            key=self.client.session['checkout']['key']
+            if supplier:
+                link.available=False;link.save(update_fields=['available'])
+            else:ProductInventory.objects.create(product=self.product,remaining=self.product.min_order-1)
+            self.assertTemplateUsed(self.client.post(url,{'quantity':100,'target':'test'}),'product.html')
+            held=self.client.post('/account/checkout/',{'key':key},follow=True)
+            self.assertContains(held,'https://schema.org/OutOfStock');self.assertNotContains(held,'name="quantity"')
+            self.assertNotIn('checkout',self.client.session);self.assertFalse(Checkout.objects.filter(key=key).exists())
+            self.wallet.refresh_from_db();self.assertEqual(self.wallet.balance,10000)
+            for m in (Order,Ledger,OrderEvent,OrderInventoryDebit):self.assertFalse(m.objects.exists())
+            if supplier:
+                link.available=True;link.save(update_fields=['available'])
+            else:ProductInventory.objects.update(remaining=100)
+        self.assertContains(self.client.get(url),'https://schema.org/InStock')
+        self.assertEqual(self.buy().product_id,self.product.pk)
+
+    def test_native_cart_cannot_bypass_an_equivalent_now_published_with_no_stock(self):
+        from .service_art import SERVICE_TITLES
+        native=Product.objects.create(pk=32,name=SERVICE_TITLES['ai'][32],platform='ai',category=self.category,
+            price=700,min_order=1,max_order=1,show_on_website=True)
+        self.client.post(native.get_absolute_url(),{'quantity':1,'target':'test'})
+        key=self.client.session['checkout']['key']
+        mapped=Product.objects.create(name='ChatGPT - Go',platform='ai',category=self.category,
+            price=800,min_order=1,max_order=1,show_on_website=True)
+        SourceProduct.objects.create(product_id=mapped.pk,source='premstore',external_id='277',available=True,last_price=800)
+        ProductInventory.objects.create(product=mapped,remaining=0)
+        response=self.client.post('/account/checkout/',{'key':key},follow=True)
+        self.assertEqual(response.context['product'].pk,mapped.pk)
+        self.assertContains(response,'https://schema.org/OutOfStock');self.assertNotIn('checkout',self.client.session)
+        self.assertFalse(Order.objects.exists());self.wallet.refresh_from_db();self.assertEqual(self.wallet.balance,10000)
+
+    @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71]}})
+    def test_stop_sale_from_bot_keeps_web_url_existing_order_and_merchant_terms(self):
+        import sys
+        from importlib.util import spec_from_file_location,module_from_spec
+        from django.conf import settings
+        spec=spec_from_file_location('dawn_test_sale_state',settings.BASE_DIR/'telegram/integration.py')
+        adapter=module_from_spec(spec)
+        with patch.object(sys,'path',sys.path.copy()):spec.loader.exec_module(adapter)
+        order=self.buy();url=self.product.get_absolute_url()
+        ProductSaleOverride.objects.create(product=self.product,amount=1470,units=self.product.price_per)
+        ProductInventory.objects.create(product=self.product,remaining=100)
+        with self.assertRaises(BusinessError):adapter.product_sale_state(self.product.pk,admin_id=5,retire=True)
+        self.assertFalse(adapter.product_sale_state(self.product.pk,admin_id=71,retire=True))
+        self.assertContains(self.client.get(url),'https://schema.org/OutOfStock')
+        self.assertFalse(bot_products().filter(pk=self.product.pk).exists())
+        self.assertEqual(Order.objects.get(pk=order.pk).total_price,1000)
+        self.assertTrue(adapter.product_sale_state(self.product.pk,admin_id=71))
+        self.assertContains(self.client.get(url),'name="quantity"')
+        self.assertEqual((ProductSaleOverride.objects.get().amount,ProductInventory.objects.get().remaining),(1470,100))
     def test_telegram_only_product_cannot_leak_to_website(self):
         self.product.platform='telegram';self.product.save()
         self.assertFalse(public_products().exists())

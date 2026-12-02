@@ -19,6 +19,7 @@ from django.utils import timezone
 from .models import *
 from .forms import *
 from .services import *
+from .publication import published_products
 from .store_catalog import families, category_tiles, filter_families, TAXONOMY, MESSAGING
 from .catalog_pages import SECTION_COPY, section_url
 from .site_issues import report_dependency
@@ -156,14 +157,19 @@ def product(request,pk,slug=None):
     if draft:
         if timezone.now().timestamp()-draft['at']>ORDER_DRAFT_AGE.total_seconds():
             request.session.pop('order_draft',None)
-        elif (request.method=='GET' and request.user.is_authenticated and
+        elif (not p.sold_out and request.method=='GET' and request.user.is_authenticated and
               draft['product_id'] in {p.pk, *(alias.pk for alias in p.web_aliases)}):
             initial['quantity']=draft['quantity']
             restored=True
-    pricing=minimum=None
+    pricing=minimum=listed_total=None
     try:
         pricing=pricing_for(p)
-        minimum=pricing.quote(p.min_order)
+        if p.sold_out:
+            # Display-only value for an unavailable Offer. Never use it to create a checkout.
+            from dataclasses import replace
+            listed_total=replace(pricing,stock=None).quote(p.min_order).total
+        else:
+            minimum=pricing.quote(p.min_order);listed_total=minimum.total
     except BusinessError: pass
     quote=minimum
     adjusted=False
@@ -173,7 +179,7 @@ def product(request,pk,slug=None):
             initial['quantity']=p.min_order
             adjusted=True
             if restored:request.session.pop('order_draft',None)
-    submitting=request.method=='POST' and not editing
+    submitting=request.method=='POST' and not editing and not p.sold_out
     form=OrderForm(request.POST if submitting else None,initial=initial,product=p,
                    collect_target=request.user.is_authenticated,stock=pricing.stock if pricing else None)
     if submitting:
@@ -204,16 +210,16 @@ def product(request,pk,slug=None):
         'related':[f for f in items if family and f.section==family.section and f is not family][:4],
         'form':form,'pricing':pricing,'quote':quote,'display_total':quote.total if quote else None,'restored':restored,
         'orderable':minimum is not None,'editing':editing,'adjusted':adjusted,'private_page':private,
-        'sold_out':pricing is not None and pricing.stock is not None and pricing.stock<p.min_order,
+        'sold_out':p.sold_out,'listed_total':listed_total,
         'title':p.name+' | دان‌پنل','description':p.seo_description or (p.name+'؛ مشاهده قیمت، شرایط سفارش و پشتیبانی در دان پنل.')[:160]})
     if private: response['Cache-Control']='private, no-store'
     return response
 
 
-@require_GET
+@require_http_methods(['GET','HEAD'])
 def product_cover(request,pk):
     from .product_art import artwork_key, gallery_jpeg
-    product=get_object_or_404(public_products().only('name','platform'),pk=pk)
+    product=get_object_or_404(published_products().only('name','platform'),pk=pk)
     response=HttpResponse(gallery_jpeg(artwork_key(pk,product.platform,product.name)),content_type='image/jpeg')
     response['Cache-Control']='public, max-age=300'
     return response
@@ -231,6 +237,7 @@ def checkout(request):
         messages.success(request,'سفارش ثبت شد. کد پیگیری: '+order.tracking_code)
         return redirect('order',pk=order.pk)
     except (BusinessError,Account.DoesNotExist) as e:
+        request.session.pop('checkout',None)
         messages.error(request,str(e));return redirect('product',pk=pending['product_id'])
 
 @never_cache

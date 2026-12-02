@@ -114,11 +114,17 @@ def login_account(phone,campaign_id=None):
     user.save()
     return user
 
-def public_products():
+def web_stock_hold():
     from .catalog_aliases import unavailable_mirrors
     unavailable=SourceProduct.objects.filter(sync_enabled=True,available=False).values('product_id')
-    return Product.objects.filter(Product.web_eligible(),is_active=True,category__is_active=True,show_on_website=True).exclude(
-        Q(pk__in=unavailable) | unavailable_mirrors())
+    return (Q(is_active=False) | Q(pk__in=unavailable) | unavailable_mirrors() |
+            Q(inventory__remaining__lt=F('min_order')))
+
+
+def public_products():
+    """Order candidates, not an index of published pages. Verify the actual quantity under lock."""
+    from .publication import website_scope
+    return website_scope().exclude(web_stock_hold())
 
 def bot_products():
     unavailable=SourceProduct.objects.filter(sync_enabled=True,available=False).values('product_id')
@@ -161,7 +167,10 @@ def place_order(account,product_id,quantity,target,key,quoted_total,quoted_break
     if checkout.account_id!=account.pk: raise BusinessError('درخواست سفارش نامعتبر است.')
     if checkout.order_id: return Order.objects.get(pk=checkout.order_id)
     p=public_products().select_for_update().filter(pk=product_id).first()
-    if not p: raise BusinessError('محصول در دسترس نیست.')
+    if not p: raise BusinessError('این محصول اکنون ناموجود یا خارج از فروش است.')
+    from .catalog_aliases import preferred_for_checkout
+    if preferred_for_checkout(p):
+        raise BusinessError('پلن مرجع این محصول تغییر کرده است. سفارش را در صفحهٔ فعلی دوباره بررسی کنید.')
     order=_charge_order(wallet,p,quantity,target,quoted_total,quoted_breakdown,'web')
     checkout.order_id=order.pk;checkout.save(update_fields=['order_id'])
     return order

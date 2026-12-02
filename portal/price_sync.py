@@ -108,7 +108,7 @@ def finish_batch(batch):
 
 
 def sync_source(source, *, due_only=False, actor=None, link_ids=None, deadline=None, batch=None,
-                recheck_item=None, telegram_admin_id=None):
+                recheck_item=None, telegram_admin_id=None, reply_binding=None):
     """A targeted recheck observes exactly these mappings, including paused ones.
 
     It never moves the full-catalog schedule or applies a merchant price.
@@ -120,8 +120,10 @@ def sync_source(source, *, due_only=False, actor=None, link_ids=None, deadline=N
             raise BusinessError('ردیفی برای بررسی دستی انتخاب نشده است.')
     # A Telegram recheck refers to the observation on the button, never whichever
     # product/price happens to be pending when a delayed callback arrives.
-    if recheck_item is not None or telegram_admin_id is not None:
+    if recheck_item is not None or telegram_admin_id is not None or reply_binding is not None:
         if (recheck_item is None or telegram_admin_id not in subscribers('price_review') or
+                not isinstance(reply_binding,dict) or reply_binding.get('recipient')!=telegram_admin_id or
+                not all(type(reply_binding.get(k)) is int and reply_binding[k]>0 for k in ('root','message')) or
                 source!=recheck_item.source or link_ids!=[recheck_item.link_id] or batch is not None or actor is not None):
             raise BusinessError('درخواست بررسی مجدد معتبر نیست.')
     def same_observation():
@@ -153,6 +155,16 @@ def sync_source(source, *, due_only=False, actor=None, link_ids=None, deadline=N
         present = missing = sold_out = 0
         observed = timezone.now()
         with transaction.atomic():
+            if recheck_item is not None:
+                # The archive may have been cleared during the network call. Lock
+                # both ends in the same order as cleanup, before closing a reply.
+                root=reply_binding['root'];parent=recheck_item.batch_id
+                bindings=dict(PriceReviewBatch.objects.select_for_update().filter(ready=True,pk__in=(root,parent)).
+                              order_by('pk').values_list('pk','reply_binding'))
+                if (set(bindings)!={root,parent} or bindings[parent]!=(None if parent==root else reply_binding)
+                        or not OrderDelivery.objects.filter(operation__topic='price_review',operation__reference=str(root),
+                            recipient=telegram_admin_id,state='sent',message_id=reply_binding['message']).exists()):
+                    raise BusinessError('گزارش قبلی دیگر برای این بررسی در دسترس نیست.')
             scope = SourceProduct.objects.filter(source=source)
             scope = scope.filter(pk__in=link_ids) if targeted else scope.filter(sync_enabled=True)
             links = list(scope.select_for_update().order_by('pk'))
@@ -254,6 +266,9 @@ def sync_source(source, *, due_only=False, actor=None, link_ids=None, deadline=N
             Audit.objects.create(actor=actor,action='source.price.recheck' if targeted else 'source.price.fetch',
                  object_ref=source,details={**result,**({'links':link_ids} if targeted else {}),
                     **({'review_item':recheck_item.pk,'telegram_admin_id':telegram_admin_id} if recheck_item is not None else {})})
+            if recheck_item is not None and not changed_keys:
+                report.reply_binding=reply_binding
+                report.save(update_fields=['reply_binding'])
             if batch is None:finish_batch(report)
         return result
     except Exception:

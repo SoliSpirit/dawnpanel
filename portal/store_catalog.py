@@ -6,7 +6,9 @@ import unicodedata
 
 from .models import ProductVisual, SourceProduct
 from .catalog_aliases import web_aliases
-from .services import BusinessError, price_for, public_products
+from django.db.models import BooleanField, Case, Value, When
+from .publication import published_products
+from .services import BusinessError, price_for, web_stock_hold
 from .storefront_copy import product_copy
 
 
@@ -93,6 +95,10 @@ class Family:
         return min(prices) if prices else None
 
     @property
+    def sold_out(self):
+        return all(p.sold_out for p in self.plans)
+
+    @property
     def search_plans(self):
         return [p for plan in self.plans for p in (plan, *plan.web_aliases)]
 
@@ -112,7 +118,8 @@ def known_ai_brand(name):
 
 
 def families():
-    products = list(public_products().select_related('category','tax_policy','sale_override','inventory').order_by('id'))
+    products = list(published_products().select_related('category','tax_policy','sale_override','inventory').annotate(
+        sold_out=Case(When(web_stock_hold(),then=Value(True)),default=Value(False),output_field=BooleanField())).order_by('id'))
     visuals = {v.product_id:v for v in ProductVisual.objects.filter(product_id__in=[p.pk for p in products])}
     links = {s.product_id:s for s in SourceProduct.objects.filter(product_id__in=[p.pk for p in products])}
     aliases = web_aliases(products, links)
@@ -126,7 +133,7 @@ def families():
     for p in products:
         if p.pk in aliases:
             continue
-        p.catalog_price = payable(p)
+        p.catalog_price = None if p.sold_out else payable(p)
         link = links.get(p.pk)
         imported = bool(link and link.source == 'premstore')
         # No guessing from names: only the supplier's shared parent URL groups plans.
@@ -155,7 +162,7 @@ def families():
             matches[0].plans.extend(family.plans)
             del groups[key]
     for family in groups.values():
-        family.plans.sort(key=lambda p:(p.catalog_price is None,p.catalog_price or 0,p.pk))
+        family.plans.sort(key=lambda p:(p.sold_out,p.catalog_price is None,p.catalog_price or 0,p.pk))
     order = {row[0]:index for index,row in enumerate(TAXONOMY)}
     return sorted(groups.values(), key=lambda f:(order[f.section],not f.imported,f.first.pk))
 

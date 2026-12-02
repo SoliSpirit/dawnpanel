@@ -187,7 +187,8 @@ def decide(batch_pk,*,item_pk=None,markup=None,fixed_sale=None,reject=False,acto
     if item_pk is not None and (type(item_pk) is not int or item_pk<=0):raise PermissionDenied
     if reject and (item_pk is None or markup is not None or fixed_sale is not None):raise PermissionDenied
     if (fixed_sale is not None or markup is not None) and (not item_pk or telegram_id is not None):raise PermissionDenied
-    batch=PriceReviewBatch.objects.select_for_update().get(pk=batch_pk,ready=True)
+    batch=PriceReviewBatch.objects.select_for_update().filter(pk=batch_pk,ready=True).first()
+    if batch is None:return 0,0
     rows=batch.items.select_for_update().filter(decision='')
     rows=rows.filter(pk=item_pk,status__in=('pending',) if reject else ('pending','unchanged')) if item_pk else rows.filter(status='pending')
     if telegram_id is not None and item_pk is None:rows=digest_rows(batch,rows)
@@ -231,6 +232,7 @@ def decide(batch_pk,*,item_pk=None,markup=None,fixed_sale=None,reject=False,acto
 
 @require_GET
 def reports(request,site,*,archive=False):
+    from .report_archive import may_clear
     if not allowed(request,site):raise PermissionDenied
     ready=PriceReviewBatch.objects.filter(ready=True).exclude(kind='refresh').order_by('-pk')
     latest=ready.first()
@@ -239,7 +241,7 @@ def reports(request,site,*,archive=False):
     return render(request,'admin/portal/price_reports.html',{
         **site.each_context(request),'title':'بایگانی گزارش‌های قیمت' if archive else 'گزارش‌های بررسی قیمت',
         'archive':archive,'archive_count':page.paginator.count if archive else older.count(),
-        'batches':page if archive else ([latest] if latest else []),'page':page,
+        'batches':page if archive else ([latest] if latest else []),'page':page,'can_clear':archive and may_clear(request,site),
     })
 
 

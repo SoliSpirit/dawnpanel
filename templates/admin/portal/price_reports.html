@@ -4,7 +4,8 @@
     <a href="{% url 'admin:price_reports' %}"{% if not archive %} aria-current="page"{% endif %}>آخرین گزارش</a>
     <a href="{% url 'admin:price_reports_archive' %}"{% if archive %} aria-current="page"{% endif %}>بایگانی گزارش‌ها ({{ archive_count|fa_number }})</a>
   </nav>
-  <p>{% if archive %}گزارش‌های قبلی، از تازه به قدیم:{% else %}با آماده شدن گزارش جدید، گزارش قبلی به بایگانی می‌رود.{% endif %}</p>
+   <p>{% if archive %}گزارش‌های قبلی، از تازه به قدیم:{% else %}با آماده شدن گزارش جدید، گزارش قبلی به بایگانی می‌رود.{% endif %}</p>
+   {% if can_clear %}<p><a class="button" href="{% url 'admin:price_reports_cleanup' %}">پاک‌سازی گزارش‌های قبلی…</a></p>{% endif %}
   <div class="rv-archive" id="rv-results">{% for b in batches %}
     <a class="op-batch" href="{% url 'admin:price_review' b.pk %}"><span>{% icon 'receipt' %} گزارش {{ b.pk|fa_number }} · {% if b.kind == 'scheduled' %}پایش خودکار{% elif b.kind == 'recheck' %}بررسی مجدد محصول{% else %}بررسی دستی{% endif %}</span><time datetime="{{ b.created_at|date:'c' }}">{{ b.created_at|fa_datetime }}</time></a>
   {% empty %}

@@ -189,6 +189,23 @@ def channel_state(product_id):
         return p.show_on_website,p.show_on_telegram,p.platform
     finally: close_old_connections()
 
+
+def product_sale_state(product_id,*,admin_id,retire=False):
+    """A bot removal stops sales; keep the merchant SKU, inventory, and any published page."""
+    from django.db import transaction
+    from portal.models import Audit
+    try:
+        if admin_id not in recipients():raise BusinessError('دسترسی غیرمجاز')
+        with transaction.atomic():
+            p=Product.objects.select_for_update().get(pk=product_id)
+            active=False if retire else not p.is_active
+            if active!=p.is_active:
+                p.is_active=active;p.save(update_fields=['is_active'])
+                Audit.objects.create(action='bot.product.publish',object_ref=str(product_id),
+                                     details={'telegram_admin_id':admin_id,'active':active,'retired':retire})
+            return active
+    finally:close_old_connections()
+
 def channel_toggle(product_id,channel,*,admin_id):
     from django.db import transaction
     from portal.models import Audit

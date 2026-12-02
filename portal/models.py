@@ -558,6 +558,7 @@ class PriceReviewBatch(models.Model):
     reply_binding=models.JSONField(null=True,editable=False)
     class Meta:
         default_permissions=()
+        permissions=[('purge_price_reports','پاک‌سازی بایگانی گزارش‌های منبع')]
 
 
 class PriceReviewItem(models.Model):
@@ -679,6 +680,13 @@ class ProductInventory(models.Model):
     """No sidecar means unlimited, like the original shop; units are order quantities."""
     product=models.OneToOneField(Product,primary_key=True,on_delete=models.CASCADE,db_constraint=False,related_name='inventory')
     remaining=models.PositiveBigIntegerField()
+    class Meta:
+        default_permissions=()
+
+
+class PublishedWebPlan(models.Model):
+    """Proof that this SKU was published; an inactive import's web flag alone isn't proof."""
+    product=models.OneToOneField(Product,primary_key=True,on_delete=models.CASCADE,db_constraint=False,related_name='+')
     class Meta:
         default_permissions=()
 

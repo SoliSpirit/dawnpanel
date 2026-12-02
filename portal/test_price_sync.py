@@ -732,6 +732,94 @@ class PriceSyncTests(TransactionTestCase):
         self.client.force_login(editor)
         return editor
 
+    @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71]}})
+    def test_archive_preview_then_delete_covers_applied_rejected_and_undecided_without_price_decisions(self):
+        from .models import Audit,PriceReviewBatch,OrderDelivery,SupplierCatalogSnapshot,ProductInventory
+        from django.test import Client
+        from .telegram_reviews import telegram_action
+        from .review_queue import live_pending
+        editor=self._tools_staff('change_product','change_sourceproduct')
+        archive='/admin/prices/reviews/archive/';clear=archive+'cleanup/'
+        self.assertNotContains(self.client.get(archive),'پاک‌سازی گزارش‌های قبلی')
+        self.assertEqual(self.client.post(clear,{'decision':'clear_archive','stamp':'anything'}).status_code,404)
+        perm=Permission.objects.get(content_type__app_label='portal',codename='purge_price_reports')
+        editor.user_permissions.add(perm)
+        secure=Client(enforce_csrf_checks=True);secure.force_login(editor)
+        self.assertEqual(secure.post(clear,{'decision':'clear_archive','stamp':'anything'}).status_code,403)
+        def scan(price):
+            self.rows[0]['price']=price
+            return PriceReviewBatch.objects.get(pk=self.fetch()['review_batch'])
+        def decide(b,action):
+            self.client.post(f'/admin/prices/reviews/{b.pk}/',{'decision':action,'item':b.items.get().pk})
+        a=scan(1100);decide(a,'approve'); r=scan(1150);decide(r,'reject')
+        pending=scan(1200)
+        quiet=PriceReviewBatch.objects.create(kind='refresh',ready=True)
+        opened=PriceReviewBatch.objects.create(kind='manual',ready=False)
+        scan(1300)
+        OrderDelivery.objects.update(state='sent',message_id=32)
+        self.assertContains(self.client.get(archive),'پاک‌سازی گزارش‌های قبلی')
+        view=self.client.get(clear);plan=view.context['plan']
+        self.assertEqual({b.pk for b in plan['rows']},{a.pk,r.pk,pending.pk,quiet.pk})
+        self.assertEqual((plan['applied'],plan['rejected'],plan['undecided'],plan['quiet']),(1,1,1,1))
+        signed={'decision':'clear_archive','stamp':view.context['stamp']}
+        newer=scan(1400)
+        self.assertEqual(self.client.post(clear,signed).status_code,409)
+        self.assertTrue(PriceReviewBatch.objects.filter(pk=a.pk).exists())
+        self.link.refresh_from_db();before=SourceProduct.objects.values().get(pk=self.link.pk)
+        snap=SupplierCatalogSnapshot.objects.get().entries
+        inventory=ProductInventory.objects.create(product=self.product,remaining=9)
+        logs=Audit.objects.count();notices=OrderDelivery.objects.count()
+        signed['stamp']=self.client.get(clear).context['stamp']
+        result=self.client.post(clear,signed);self.assertEqual(result.status_code,302)
+        self.assertEqual(set(PriceReviewBatch.objects.values_list('pk',flat=True)),{opened.pk,newer.pk})
+        self.assertEqual(Audit.objects.count(),logs+1);self.assertEqual(Audit.objects.get(action='source.review.cleanup').actor_id,editor.pk)
+        self.assertEqual(OrderDelivery.objects.count(),notices)
+        self.assertEqual(SourceProduct.objects.values().get(pk=self.link.pk),before)
+        self.assertEqual(SupplierCatalogSnapshot.objects.get().entries,snap);inventory.refresh_from_db()
+        self.assertEqual((Product.objects.get().price,inventory.remaining),(1100,9))
+        self.assertEqual(live_pending().get().batch_id,newer.pk)
+        self.assertEqual(self.client.post(clear,signed).status_code,409)
+        self.assertIn('دیگر در بایگانی نیست',telegram_action(71,71,'private',32,f'pr:{a.pk}:1:all:0')['text'])
+
+    @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71]}})
+    def test_purge_protects_live_decision_recheck_binding_current_and_both_outboxes(self):
+        from .models import PriceReviewBatch,OrderDelivery,ChatEmailDelivery,OperationNotice
+        from .telegram_reviews import telegram_action
+        from .report_archive import prune_expired
+        self._tools_staff('view_product','view_sourceproduct','purge_price_reports')
+        url='/admin/prices/reviews/archive/cleanup/'
+        b=PriceReviewBatch.objects.get(pk=self.fetch()['review_batch'])
+        i=b.items.get()
+        OrderDelivery.objects.filter(operation__reference=str(b.pk)).update(state='sent',message_id=22)
+        with patch('portal.price_sync.fetch_catalogue',return_value=self.rows):
+            telegram_action(71,71,'private',22,f'pr:{b.pk}:1:recheckh:{i.pk}')
+        reply=PriceReviewBatch.objects.get(kind='recheck')
+        def batch():return PriceReviewBatch.objects.create(kind='manual',ready=True)
+        mail,tg,old,current=[batch() for _ in range(4)]
+        for h,model,state in [(mail,ChatEmailDelivery,'sending'),(tg,OrderDelivery,'stopped')]:
+            op=OperationNotice.objects.create(topic='price_review',origin='system',reference=str(h.pk),prepared=True)
+            model.objects.create(operation=op,recipient=71,due_at=timezone.now(),state=state,
+                                 **({'topic':'price_review','destination_key':'a'*64} if model is ChatEmailDelivery else {}))
+        far=timezone.now()-timedelta(days=31)
+        PriceReviewBatch.objects.update(created_at=far)
+        preview=self.client.get(url);self.assertEqual([x.pk for x in preview.context['plan']['rows']],[old.pk])
+        self.client.post(url,{'decision':'clear_archive','stamp':preview.context['stamp']})
+        self.assertEqual(prune_expired(),0)
+        self.assertIn('تأیید شد',telegram_action(71,71,'private',22,f'pr:{reply.pk}:1:approvea:{reply.items.get().pk}')['text'])
+        self.assertEqual(prune_expired(),1)  # bound child has aged out, its root still existed until removal
+        self.assertTrue(PriceReviewBatch.objects.filter(pk=b.pk).exists())
+        self.assertEqual(prune_expired(),1)
+        self.assertEqual(set(PriceReviewBatch.objects.values_list('pk',flat=True)),{mail.pk,tg.pk,current.pk})
+
+    def test_archive_cannot_retire_the_only_current_proposal_of_an_older_source(self):
+        from .models import PriceReviewBatch
+        from .report_archive import archive_plan
+        from .review_queue import live_pending
+        b=self.fetch()['review_batch']
+        PriceReviewBatch.objects.create(kind='manual',ready=True)
+        self.assertTrue(live_pending().filter(batch_id=b).exists())
+        self.assertEqual(archive_plan()['rows'],[])
+
     def test_targeted_check_records_evidence_but_never_applies_a_price_or_resets_schedule(self):
         self.config.enabled=True;self.config.require_approval=False
         self.config.last_success=self.config.last_attempt=timezone.now()-timedelta(minutes=15)
@@ -919,12 +1007,28 @@ class PriceSyncTests(TransactionTestCase):
         self.assertRedirects(self.client.get('/services/?section=telegram'),'/services/?collection=messaging')
         self.assertEqual(self.client.get('/services/category/social/').context['page'].paginator.count,1)
 
-    def test_unavailable_plan_not_in_group(self):
+    def test_unavailable_plan_keeps_its_url_offer_and_cover_until_restock(self):
         plan=self.add_family_plan()
-        SourceProduct.objects.filter(product_id=plan.pk).update(available=False)
-        response=self.client.get('/services/')
-        self.assertEqual(len(response.context['page'][0].plans),1)
-        self.assertEqual(self.client.get(plan.get_absolute_url()).status_code,404)
+        url=plan.get_absolute_url()
+        self.product.price=4900;self.product.save()
+        self.rows.append(dict(self.rows[0],external_id='12',price=2400,available=False))
+        self.fetch()
+        for missing in (False,True):
+            if missing:
+                self.rows.pop();self.fetch()
+            f=self.client.get('/services/').context['page'][0]
+            self.assertEqual(([p.pk for p in f.plans],f.minimum),([self.product.pk,plan.pk],4900))
+            detail=self.client.get(url)
+            self.assertContains(detail,'ناموجود');self.assertContains(detail,'https://schema.org/OutOfStock')
+            self.assertContains(detail,'index,follow,max-image-preview:large');self.assertContains(detail,'https://dawnpanel.ir'+url)
+            self.assertNotContains(detail,'name="quantity"');self.assertContains(self.client.get('/sitemap.xml'),url)
+            self.assertEqual(self.client.head(url).status_code,200)
+            self.assertEqual(self.client.get(f'/product-cover/{plan.pk}.jpg').status_code,200)
+            self.assertTemplateUsed(self.client.post(url,{'quantity':1,'target':'test'}),'product.html')
+            self.assertNotIn('order_draft',self.client.session)
+        self.rows.append(dict(self.rows[0],external_id='12',price=2400));self.fetch()
+        page=self.client.get(url);self.assertContains(page,'https://schema.org/InStock')
+        self.assertContains(page,'name="quantity"');self.assertEqual(page.context['family'].minimum,2400)
 
     def test_legacy_brand_plans_share_card_without_supplier_mapping(self):
         from .store_catalog import families
@@ -972,7 +1076,13 @@ class PriceSyncTests(TransactionTestCase):
         legacy=self.reviewed_pair()
         self.link.available=False;self.link.save()
         self.assertFalse(public_products().filter(pk__in=[legacy.pk,self.product.pk]).exists())
-        self.assertEqual(self.client.get(legacy.get_absolute_url()).status_code,404)
+        response=self.client.get(legacy.get_absolute_url(),follow=True)
+        self.assertEqual(response.redirect_chain,[(self.product.get_absolute_url(),302)])
+        self.assertContains(response,'https://schema.org/OutOfStock')
+        self.assertNotContains(self.client.post(legacy.get_absolute_url(),{'quantity':1}),'name="quantity"')
+        self.assertNotIn('order_draft',self.client.session)
+        self.product.show_on_website=False;self.product.save()
+        self.assertContains(self.client.get(legacy.get_absolute_url()),'https://schema.org/OutOfStock')
         self.link.available=True;self.link.save()
         self.product.show_on_website=False;self.product.save()
         self.assertEqual(families()[0].first.pk,legacy.pk)
@@ -1047,6 +1157,17 @@ class PriceSyncTests(TransactionTestCase):
         self.assertEqual(self.client.get(f'/product-cover/{self.product.pk}.jpg').status_code,404)
         self.assertRedirects(self.client.get('/services/?section=telegram'),'/services/?collection=messaging')
         self.assertTrue(Product.objects.get(pk=self.product.pk).show_on_telegram)
+
+    def test_only_previously_published_inactive_plans_can_keep_a_page(self):
+        private=Product.objects.create(name='Reference draft',price=100,category=self.category,platform='ai',
+                                       is_active=False,show_on_website=True)
+        self.product.is_active=False;self.product.save(update_fields=['is_active'])
+        self.assertContains(self.client.get(self.product.get_absolute_url()),'https://schema.org/OutOfStock')
+        for url in (private.get_absolute_url(),f'/product-cover/{private.pk}.jpg'):
+            self.assertEqual(self.client.get(url).status_code,404)
+        self.assertNotContains(self.client.get('/sitemap.xml'),private.get_absolute_url())
+        self.product.show_on_website=False;self.product.save()
+        self.assertEqual(self.client.get(self.product.get_absolute_url()).status_code,404)
 
     def test_unbranded_public_product_has_local_cover(self):
         response=self.client.get(f'/product-cover/{self.product.pk}.jpg')

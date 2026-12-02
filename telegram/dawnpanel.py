@@ -2590,36 +2590,6 @@ def update_product(product_id, field, value):
         print(f"❌ خطا در ویرایش محصول: {e}")
         return False
 
-def delete_product(product_id):
-    """حذف واقعی محصول از دیتابیس؛ فعال یا غیرفعال بودن مهم نیست."""
-    connection = get_db_connection()
-    if not connection:
-        return False
-    cursor = None
-    try:
-        cursor = connection.cursor()
-        cursor.execute("SELECT id FROM products WHERE id = %s LIMIT 1", (int(product_id),))
-        if not cursor.fetchone():
-            return False
-        cursor.execute("DELETE FROM products WHERE id = %s", (int(product_id),))
-        if cursor.rowcount != 1:
-            connection.rollback()
-            return False
-        cursor.execute("DELETE FROM portal_productsaleoverride WHERE product_id=%s",(int(product_id),))
-        cursor.execute("DELETE FROM portal_productinventory WHERE product_id=%s",(int(product_id),))
-        connection.commit()
-        return True
-    except Error as e:
-        try: connection.rollback()
-        except Exception: pass
-        logger.exception("خطا در حذف محصول %s: %s", product_id, e)
-        return False
-    finally:
-        try:
-            if cursor: cursor.close()
-            connection.close()
-        except Exception: pass
-
 def get_all_products_for_admin():
     connection = get_db_connection()
     if not connection: return []
@@ -3887,7 +3857,7 @@ def get_product_detail_admin_keyboard(product_id):
          InlineKeyboardButton("🔗 نوع اطلاعات سفارش", callback_data=f"aeditprod_target_{product_id}")],
         [InlineKeyboardButton("📝 متن درخواست اطلاعات", callback_data=f"aeditprod_prompt_{product_id}")],
         [InlineKeyboardButton("🟢 فعال کردن / 🔴 غیرفعال کردن", callback_data=f"atoggleprod_{product_id}")],
-        [InlineKeyboardButton("🗑 حذف محصول", callback_data=f"adeleteprod_{product_id}")],
+        [InlineKeyboardButton("⏸ توقف فروش محصول", callback_data=f"adeleteprod_{product_id}")],
         [InlineKeyboardButton("🔙 بازگشت به لیست", callback_data="alistproducts")],
     ])
 
@@ -3895,7 +3865,7 @@ def get_product_detail_admin_keyboard(product_id):
 
 def get_product_delete_confirm_keyboard(product_id):
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("✅ بله، حذفش کن", callback_data=f"aconfirmdeleteprod_{product_id}"),
+        [InlineKeyboardButton("✅ توقف فروش", callback_data=f"aconfirmdeleteprod_{product_id}"),
          InlineKeyboardButton("❌ نه، برگرد", callback_data=f"acanceldeleteprod_{product_id}")]
     ])
 
@@ -9014,17 +8984,8 @@ async def handle_admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE)
             return
         try:
             cur = conn.cursor()
-            cur.execute("SELECT is_active FROM products WHERE id=%s", (product_id,))
-            row = cur.fetchone()
-            if not row:
-                await query.answer("❌ محصول پیدا نشد.", show_alert=True)
-                return
-            new_status = 0 if int(row[0] or 0) else 1
-            cur.execute("UPDATE products SET is_active=%s WHERE id=%s", (new_status, product_id))
-            conn.commit()
-            await integration.admin_action(update.effective_user.id,'product.publish',product_id)
+            new_status=await asyncio.to_thread(integration.product_sale_state,product_id,admin_id=update.effective_user.id)
             await query.answer("✅ محصول فعال شد." if new_status else "⛔️ محصول غیرفعال شد.", show_alert=False)
-            product = get_product(product_id) if new_status else None
             # برای محصول غیرفعال، مشخصات را مستقیم از DB بخوان تا صفحه ادمین باز بماند.
             cur.execute("SELECT * FROM products WHERE id=%s", (product_id,))
             product = cur.fetchone()
@@ -9063,10 +9024,9 @@ async def handle_admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
         _save_admin_product_message(query, context)
         await query.edit_message_text(
-            "⚠️ <b>تأیید حذف محصول</b>\n\n"
+            "⏸ <b>توقف فروش محصول</b>\n\n"
             f"📦 محصول: <b>{html.escape(str(product[2]))}</b>\n\n"
-            "آیا مطمئنی می‌خواهی این محصول حذف شود؟\n"
-            "⚠️ با تأیید، محصول به‌صورت کامل از دیتابیس حذف می‌شود و قابل برگشت نیست.",
+            "فروش این محصول متوقف شود؟ اگر صفحهٔ آن در سایت منتشر شده باشد، با وضعیت «ناموجود» باقی می‌ماند.",
             reply_markup=get_product_delete_confirm_keyboard(product_id),
             parse_mode="HTML"
         )
@@ -9078,17 +9038,19 @@ async def handle_admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE)
             await query.answer("❌ محصول پیدا نشد یا قبلاً حذف شده است.", show_alert=True)
             return
 
-        if delete_product(product_id):
-            await integration.admin_action(update.effective_user.id,'product.delete',product_id)
-            await query.answer("✅ محصول حذف شد.")
+        try:
+            await asyncio.to_thread(integration.product_sale_state,product_id,admin_id=update.effective_user.id,retire=True)
+        except Exception:
+            logger.exception('failed stopping product sales product=%s',product_id)
+            await query.answer("❌ توقف فروش انجام نشد.",show_alert=True)
+        else:
+            await query.answer("✅ فروش متوقف شد.")
             await query.edit_message_text(
-                "🗑 <b>محصول با موفقیت حذف شد.</b>\n\n"
+                "⏸ <b>فروش این محصول متوقف شد.</b>\n\n"
                 "📋 به لیست محصولات برگشتی.",
                 reply_markup=get_products_list_keyboard(1),
                 parse_mode="HTML"
             )
-        else:
-            await query.answer("❌ خطا در حذف محصول.", show_alert=True)
         return
 
     if data.startswith("acanceldeleteprod_"):

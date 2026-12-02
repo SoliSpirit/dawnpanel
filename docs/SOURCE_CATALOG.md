@@ -109,6 +109,26 @@ there and does not change their availability.
 
 ## Storefront organization
 
+The archive at `/admin/prices/reviews/archive/` includes **پاک‌سازی گزارش‌های قبلی…**.
+Staff need report access and the `portal.purge_price_reports` permission. A preview
+lists the exact older batches, including quiet checks, and counts approved,
+rejected and undecided rows. Confirming deletes their report rows, not their SKUs,
+current supplier observations, delivery receipts or audit trail. The latest visible
+report, unfinished batches, outstanding/retryable deliveries, Telegram reply bindings
+and a current card for each actionable price are protected. The 30-day retention
+job uses the same protections; expired quiet-recheck children can age out before
+their roots. An outdated confirmation cannot include a newly archived report.
+
+Publishing and checkout use different scopes. An eligible published plan remains
+on its canonical URL and in the sitemap when the supplier reports it unavailable
+or omits it from a successful scan, when a merchant stops sales, or when local
+inventory cannot fill the minimum order. Its page says **ناموجود**, its structured
+offer is `OutOfStock`, and its last store price does not contribute to a family's
+available minimum. Checkout rechecks stock even for an already-open review. Restocking
+restores ordering at the same address. Explicit website/category hiding, Telegram-only
+services and never-published drafts remain private. The bot's **توقف فروش محصول**
+preserves the SKU, stock and order history.
+
 Subscription plans with the same Premstore parent URL share one display card.
 Cards and the detail page's plan picker are native keyboard-operable disclosures.
 Opening a card reveals its order/plan links; choosing a plan opens its page.

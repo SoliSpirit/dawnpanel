@@ -1,5 +1,5 @@
 """Reviewed web-only equivalents; never infer identity from a price or a brand."""
-from django.db.models import Q
+from django.db.models import Case,IntegerField,Q,Value,When
 
 from .models import SourceProduct
 from .service_art import SERVICE_TITLES
@@ -16,15 +16,15 @@ PREMSTORE_EQUIVALENTS = {
 
 def unavailable_mirrors():
     """A known mirror is not a way around its monitored source's stock hold."""
-    held = SourceProduct.objects.filter(source='premstore', external_id__in=PREMSTORE_EQUIVALENTS.values(),
-                                        sync_enabled=True, available=False).values_list('external_id', flat=True)
-    held = set(held)
-    result = Q(pk__in=[])
-    for pk, external_id in PREMSTORE_EQUIVALENTS.items():
-        if external_id in held:
-            result |= Q(pk=pk, platform='ai', name=SERVICE_TITLES['ai'][pk], min_order=1, price_per=1,
-                        max_order=1) & ~Q(pk__in=SourceProduct.objects.values('product_id'))
-    return result
+    held=SourceProduct.objects.filter(source='premstore',external_id__in=PREMSTORE_EQUIVALENTS.values(),
+        sync_enabled=True,available=False).annotate(native_id=Case(*(
+            When(external_id=external_id,then=Value(pk)) for pk,external_id in PREMSTORE_EQUIVALENTS.items()
+        ),output_field=IntegerField())).values('native_id')
+    identity=Q(pk__in=[])
+    for pk in PREMSTORE_EQUIVALENTS:
+        identity|=Q(pk=pk,name=SERVICE_TITLES['ai'][pk])
+    return (identity & Q(pk__in=held,platform='ai',min_order=1,price_per=1,max_order=1)
+            & ~Q(pk__in=SourceProduct.objects.values('product_id')))
 
 
 def web_aliases(products, links):
@@ -42,7 +42,7 @@ def web_aliases(products, links):
     # Both titles contain the same heart-eyes emoji and have the same legacy
     # terms. Other heart or face reactions are separate services.
     preferred, other = by_id.get(30), by_id.get(31)
-    if (preferred and other and 30 not in links and 31 not in links and
+    if (preferred and other and preferred.is_active==other.is_active and 30 not in links and 31 not in links and
             all(p.platform == 'rubika' and p.name == SERVICE_TITLES['rubika'][30] and
                 (p.description or '').startswith(f'شناسه خدمت در سایت قبلی: #{source_id}؛')
                 for p,source_id in ((preferred,6),(other,8))) and
@@ -50,3 +50,14 @@ def web_aliases(products, links):
                 ('category_id','min_order','max_order','price_per','need_link','target_type'))):
         aliases[other.pk] = preferred
     return aliases
+
+
+def preferred_for_checkout(product):
+    """An old cart must never charge a now-aliased SKU or bypass the preferred plan's stock."""
+    if product.pk not in PREMSTORE_EQUIVALENTS and product.pk!=31:return None
+    from .publication import published_products
+    pair=(SourceProduct.objects.filter(source='premstore',external_id=PREMSTORE_EQUIVALENTS[product.pk]).values('product_id')
+          if product.pk in PREMSTORE_EQUIVALENTS else [30])
+    products=list(published_products().filter(Q(pk=product.pk)|Q(pk__in=pair)))
+    links={l.product_id:l for l in SourceProduct.objects.filter(product_id__in=[p.pk for p in products])}
+    return web_aliases(products,links).get(product.pk)
