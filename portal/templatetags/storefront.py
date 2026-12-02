@@ -106,7 +106,7 @@ def post_image(post,theme='light',width=None):
 @register.simple_tag
 def post_image_alt(post):
     from portal.journal_art import COVERS
-    return COVERS[post.cover_art][1] if post.cover_art in COVERS else 'تصویر راهنمای '+post.title
+    return post.cover_alt or (COVERS[post.cover_art][1] if post.cover_art in COVERS else 'تصویر راهنمای '+post.title)
 
 @register.filter
 def storefront_description(product):

@@ -4,6 +4,7 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator, MaxValueValidator
 from .journal_art import COVER_CHOICES
+from .journal_seo import valid_canonical
 
 PLATFORMS=[('rubika','روبیکا'),('eitaa','ایتا'),('bale','بله'),('ai','اشتراک هوش مصنوعی'),('telegram','تلگرام'),('other','سایر')]
 WEB_PLATFORMS=('rubika','eitaa','bale','ai')
@@ -240,16 +241,36 @@ class TicketMessage(models.Model):
 class Post(models.Model):
     title=models.CharField('عنوان',max_length=180)
     slug=models.SlugField('نشانی',unique=True,allow_unicode=True,max_length=200)
-    summary=models.CharField('خلاصه و توضیح سئو',max_length=160)
+    summary=models.CharField('خلاصهٔ مقاله',max_length=160)
     body=models.TextField('متن مقاله')
     cover_art=models.CharField('تصویر جلد',max_length=24,choices=COVER_CHOICES,blank=True,default='',db_default='')
+    cover_alt=models.CharField('متن جایگزین تصویر جلد',max_length=180,blank=True,default='',db_default='')
+    seo_title=models.CharField('عنوان سئو',max_length=120,blank=True,default='',db_default='')
+    seo_description=models.CharField('توضیح متا',max_length=320,blank=True,default='',db_default='')
+    focus_keyword=models.CharField('عبارت کلیدی اصلی',max_length=90,blank=True,default='',db_default='')
+    seo_keywords=models.CharField('کلمات کلیدی مرتبط',max_length=480,blank=True,default='',db_default='')
+    seo_canonical=models.URLField('نشانی اصلی (Canonical)',max_length=1000,blank=True,default='',db_default='',validators=[valid_canonical])
+    seo_noindex=models.BooleanField('عدم نمایش در موتورهای جست‌وجو (noindex)',default=False,db_default=False)
     published=models.BooleanField('منتشر شده',default=False)
+    first_published_at=models.DateTimeField('اولین انتشار',null=True,blank=True,editable=False)
     author=models.ForeignKey(User,on_delete=models.PROTECT)
     created_at=models.DateTimeField(auto_now_add=True)
     updated_at=models.DateTimeField(auto_now=True)
     class Meta: ordering=['-created_at'];verbose_name='مقاله';verbose_name_plural='وبلاگ'
     def __str__(self): return self.title
-    def get_absolute_url(self): return f'/blog/{self.slug}/'
+    def get_absolute_url(self):
+        from django.urls import reverse
+        return reverse('post',kwargs={'slug':self.slug})
+    @property
+    def publication_time(self):
+        return self.first_published_at or self.created_at
+    def save(self,*args,**kwargs):
+        from django.utils import timezone
+        fields=kwargs.get('update_fields')
+        if self.published and not self.first_published_at and (fields is None or 'published' in fields):
+            self.first_published_at=timezone.now()
+            if fields is not None:kwargs['update_fields']={*fields,'first_published_at'}
+        return super().save(*args,**kwargs)
 
 class Campaign(models.Model):
     name=models.CharField('نام کمپین',max_length=120)

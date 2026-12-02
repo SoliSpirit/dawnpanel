@@ -65,7 +65,7 @@ def home(request):
         match=next((f for f in reversed(subscriptions) if f.section==section),None)
         if match: picks.append(match)
     return render(request,'home.html',{'families':picks,
-        'categories':category_tiles(items),'posts':Post.objects.filter(published=True)[:3],
+        'categories':category_tiles(items),'posts':Post.objects.filter(published=True).order_by('-first_published_at','-pk')[:3],
         'title':'دان‌پنل | خرید اشتراک هوش مصنوعی و خدمات روبیکا، ایتا و بله',
         'description':'در دان‌پنل پلن‌های اشتراک هوش مصنوعی و ابزارهای دیجیتال را مقایسه کنید یا خدمات کانال روبیکا، ایتا و بله را با قیمت مشخص و کد پیگیری سفارش دهید.',
         'google_verification':settings.GOOGLE_SITE_VERIFICATION})
@@ -447,11 +447,21 @@ def staff_order(request,pk):
     except BusinessError as e: messages.error(request,str(e))
     return redirect('admin:requests_desk')
 
-def blog(request): return render(request,'blog.html',{'page':Paginator(Post.objects.filter(published=True),9).get_page(request.GET.get('page')),'title':'وبلاگ دان پنل','description':'راهنماهای کاربردی مدیریت کانال، محتوای بهتر و استفاده از خدمات روبیکا، ایتا و بله.'})
+@require_http_methods(['GET','HEAD'])
+def blog(request):
+    from django.core.paginator import InvalidPage
+    pager=Paginator(Post.objects.filter(published=True).order_by('-first_published_at','-pk'),9)
+    try:page=pager.page(request.GET.get('page','1'))
+    except InvalidPage:raise Http404 from None
+    return render(request,'blog.html',{'page':page,'title':'مجلهٔ دان‌پنل | راهنمای اشتراک‌ها و خدمات دیجیتال',
+        'description':'راهنماهای دان‌پنل برای انتخاب و استفاده از اشتراک‌ها و خدمات دیجیتال، مدیریت حساب و پیگیری سفارش‌ها.'})
 
+@require_http_methods(['GET','HEAD'])
 def post(request,slug):
     p=get_object_or_404(Post,published=True,slug=slug)
-    return render(request,'post.html',{'post':p,'title':p.title,'description':p.summary})
+    response=render(request,'post.html',{'post':p,'title':p.title,'description':p.summary})
+    if p.seo_noindex:response['X-Robots-Tag']='noindex, follow'
+    return response
 
 def legal(request,page):
     pages={'terms':('قوانین استفاده','پیش از سفارش، توضیحات، تعداد و مقصد را بررسی کنید. زمان انجام هر خدمت به شرایط همان محصول وابسته است. تضمینی درباره نتیجه تجاری یا رشد مخاطبان داده نمی‌شود. خدمات برای استفاده قانونی ارائه می‌شوند. در صورت لغو سفارش توسط پشتیبانی، وجه به کیف پول برمی‌گردد. برای اختلاف در پرداخت یا سفارش، از تیکت استفاده کنید.'),'privacy':('حریم خصوصی','شماره موبایل برای ورود و اتصال حساب استفاده می‌شود. نام، نام خانوادگی، ایمیل، تاریخ تولد، استان، شهر و کد ملی فقط در صورت تکمیل اختیاری پروفایل نگهداری می‌شوند. کد ملی رمز‌شده ذخیره می‌شود و ثبت آن به معنی احراز هویت رسمی نیست. می‌توانید کد ملی را از پروفایل حذف کنید. اطلاعات سفارش و پرداخت برای ارائه خدمات نگهداری می‌شوند. رمز یک‌بارمصرف سایت به‌صورت هش ذخیره می‌شود. دسترسی کارکنان براساس نقش محدود است. درخواست بررسی، اصلاح یا حذف اطلاعات را از طریق تیکت ثبت کنید.'),'about':('درباره دان پنل','دان پنل، فروشگاه اشتراک‌های هوش مصنوعی و خدمات روبیکا، ایتا و بله است. محصولات، موجودی و وضعیت سفارش‌ها در یک حساب مدیریت می‌شوند. پیش از ثبت سفارش، راهنمای محصول را بخوانید و در صورت نیاز با پشتیبانی تیکتی در ارتباط باشید.')}
@@ -463,11 +473,13 @@ def robots(request): return HttpResponse('User-agent: *\nDisallow: /admin\nDisal
 def sitemap(request):
     from xml.sax.saxutils import escape
     from portal.templatetags.storefront import product_image,post_image
+    from .journal_seo import post_seo
     items=families()
     entries=[(path,None,None) for path in ['/','/services/','/rates/','/blog/','/contact/','/faq/','/about/','/terms/','/privacy/']]
     entries += [(section_url(key),None,None) for key in sorted({f.section for f in items} & SECTION_COPY.keys())]
     entries += [(p.get_absolute_url(),None,product_image(p)) for family in items for p in family.plans]
-    entries += [(post.get_absolute_url(),post.updated_at.date().isoformat(),post_image(post)) for post in Post.objects.filter(published=True)]
+    entries += [(p.get_absolute_url(),p.updated_at.date().isoformat(),post_image(p))
+                for p in Post.objects.filter(published=True,seo_noindex=False) if not p.seo_canonical or post_seo(p)['self_canonical']]
     body=[]
     for path,modified,image in entries:
         entry='<url><loc>https://dawnpanel.ir'+escape(iri_to_uri(path))+'</loc>'

@@ -1,0 +1,12 @@
+{% load ui %}<section dir="rtl" class="journal-serp" data-journal-serp data-origin="{{ origin }}" data-slug="{{ slug }}">
+  <div class="journal-serp__sample">
+    <small>مجلهٔ دان‌پنل</small>
+    <bdi dir="ltr" data-preview-url>{{ meta.canonical|default:"https://dawnpanel.ir/blog/" }}</bdi>
+    <strong dir="auto" data-preview-title>{{ meta.title|default:"عنوان مقاله" }}</strong>
+    <p dir="auto" data-preview-description>{{ meta.description|default:"توضیح کوتاهی از پاسخ مقاله به خواننده…" }}</p>
+  </div>
+  <small>نمایش تقریبی است؛ موتور جست‌وجو ممکن است متن دیگری انتخاب کند.</small>
+  <p data-preview-counts>عنوان: {{ meta.title|length|fa_number }} نویسه · توضیح: {{ meta.description|length|fa_number }} نویسه</p>
+  <p data-preview-visibility>{% if not article.published %}پیش‌نویس؛ صفحه عمومی نیست.{% elif article.seo_noindex %}مقاله عمومی است؛ درخواست عدم نمایه‌سازی فعال است.{% elif not meta.self_canonical %}نسخهٔ اصلی در نشانی دیگری است؛ این صفحه در نقشهٔ سایت نمی‌آید.{% else %}مقاله برای نمایه‌سازی باز است و در نقشهٔ سایت می‌آید.{% endif %}</p>
+  <p data-preview-focus hidden></p>
+</section>

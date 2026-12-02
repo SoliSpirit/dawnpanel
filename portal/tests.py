@@ -927,6 +927,71 @@ class SecurityAndCommerceTests(TransactionTestCase):
         self.assertContains(response,'BreadcrumbList')
         self.assertContains(self.client.get('/robots.txt'),'Disallow: /admin')
 
+    def test_journal_desk_edits_search_metadata_without_changing_visible_copy_and_keeps_urls(self):
+        import json,re
+        from html.parser import HTMLParser
+        class Meta(HTMLParser):
+            def __init__(self):super().__init__();self.tags={};self.canonical=[]
+            def handle_starttag(self,k,attrs):
+                a=dict(attrs)
+                if k=='meta':self.tags.setdefault(a.get('property') or a.get('name'),[]).append(a.get('content'))
+                if k=='link' and a.get('rel')=='canonical':self.canonical.append(a['href'])
+        self._grant_list_permissions('add_post','change_post')
+        add='/admin/portal/post/add/'
+        d={'title':'عنوان خواننده','slug':'راهنما','summary':'معرفی کوتاه و مجزا','body':'متن مقاله',
+           'cover_art':'spotify','seo_title':'نتیجهٔ جست‌وجو «نمونه»','seo_description':'توضیح "نتیجه" & جست‌وجو',
+           'cover_alt':'جلد سبز هدفون','focus_keyword':'پلی‌لیست','seo_keywords':'پلي ليست، موزيك, موسیقی؛ موزیک\nMusic, music'}
+        self.assertContains(self.client.get(add),'سئو و نمایش در جست‌وجو')
+        self.assertEqual(self.client.post(add,d).status_code,302)
+        p=Post.objects.get(slug=d['slug']);url=p.get_absolute_url();absolute='https://dawnpanel.ir'+url
+        edit=f'/admin/portal/post/{p.pk}/change/'
+        self.assertIsNone(p.first_published_at);self.assertEqual(self.client.get(url).status_code,404)
+        self.assertNotContains(self.client.get('/sitemap.xml'),url)
+        self.assertContains(self.client.get(edit),'data-journal-serp')
+        self.client.post(edit,{**d,'published':'on'});p.refresh_from_db();first=p.first_published_at
+        self.assertIsNotNone(first)
+        public=Client();page=public.get(url+'?utm_source=sample')
+        self.assertContains(page,'<h1>عنوان خواننده</h1>');self.assertContains(page,'معرفی کوتاه و مجزا')
+        self.assertContains(page,'<title>'+d['seo_title']+'</title>')
+        h=Meta();h.feed(page.content.decode());self.assertEqual(h.canonical,[absolute])
+        for key in ('description','og:description','twitter:description'):self.assertEqual(h.tags[key],[d['seo_description']])
+        for key in ('og:image:alt','twitter:image:alt'):self.assertEqual(h.tags[key],[d['cover_alt']])
+        terms=h.tags['article:tag'];self.assertEqual(terms,['پلی‌لیست','موزيك','موسیقی','Music'])
+        self.assertEqual(h.tags['keywords'],[', '.join(terms)])
+        data=json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>',page.content.decode()).group(1))
+        self.assertEqual((data['headline'],data['alternativeHeadline'],data['description'],data['keywords'],data['url']),
+                         (d['title'],d['seo_title'],d['seo_description'],terms,absolute))
+        self.assertContains(public.get('/sitemap.xml'),absolute)
+        self.assertEqual(self.client.post(edit,{**d,'published':'on','slug':'another','seo_noindex':'on'}).status_code,302)
+        p.refresh_from_db();self.assertEqual((p.first_published_at,p.get_absolute_url()),(first,url))
+        page=public.get(url);self.assertContains(page,'content="noindex,follow"');self.assertIn('noindex',page['X-Robots-Tag'])
+        self.assertNotContains(public.get('/sitemap.xml'),absolute);self.assertContains(public.get('/blog/'),p.title)
+        self.assertEqual(self.client.post(edit,{**d,'published':'on','seo_canonical':'https://example.org/original/'}).status_code,302)
+        self.assertContains(public.get(url),'<link rel="canonical" href="https://example.org/original/">')
+        self.assertNotContains(public.get('/sitemap.xml'),absolute)
+        self.assertEqual(self.client.post(edit,{**d,'published':'on','seo_canonical':'https://dawnpanel.ir/blog/راهنما/'}).status_code,302)
+        self.assertContains(public.get('/sitemap.xml'),absolute)
+        self.client.post(edit,d);p.refresh_from_db();self.assertFalse(p.published);self.assertEqual(first,p.first_published_at)
+        self.assertEqual(public.get(url).status_code,404)
+
+    def test_journal_rejects_bad_links_and_terms_and_respects_editor_permissions(self):
+        p=Post.objects.create(title='تیتر قدیمی',slug='legacy-seo',summary='خلاصهٔ قدیمی',body='متن',author=self.user,published=True)
+        url=f'/admin/portal/post/{p.pk}/change/';self._grant_list_permissions('view_post')
+        before={'title':p.title,'slug':p.slug,'summary':p.summary,'body':p.body}
+        self.assertNotContains(self.client.get(url),'id="id_seo_title"')
+        self.assertEqual(self.client.post(url,{**before,'seo_title':'غیرمجاز'}).status_code,404)
+        self._grant_list_permissions('change_post')
+        page=self.client.get(p.get_absolute_url())
+        self.assertContains(page,'<title>'+p.title+'</title>');self.assertContains(page,'content="'+p.summary+'"')
+        self.assertNotContains(page,'name="keywords"')
+        for bad in ['http://example.org/a','https://user@dawnpanel.ir/blog/a/','https://example.org/page/#part','javascript:alert(1)']:
+            form=self.client.post(url,{**before,'seo_canonical':bad}).context['adminform'].form
+            self.assertIn('seo_canonical',form.errors)
+        form=self.client.post(url,{**before,'focus_keyword':'الف، ب','seo_keywords':','.join('tag'+str(n) for n in range(13))}).context['adminform'].form
+        self.assertTrue({'focus_keyword','seo_keywords'}<=form.errors.keys())
+        p.refresh_from_db();self.assertTrue(p.published);self.assertEqual(p.seo_canonical,'')
+        self.assertEqual(self.client.get('/blog/?page=999').status_code,404)
+
     def test_indexable_categories_agree_with_links_sitemap_and_private_filters(self):
         from xml.etree import ElementTree
         from django.urls import reverse

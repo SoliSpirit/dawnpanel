@@ -8,6 +8,7 @@ from .services import BusinessError
 from .admin_states import StateListMixin
 from .admin_pricing import PriceToolsAdminMixin,SourceApprovalMixin
 from .admin_fx import CurrencyRatesAdminMixin
+from .admin_journal import PostForm
 from . import admin_operations
 
 @admin.register(Campaign)
@@ -179,8 +180,27 @@ class PostAdmin(StateListMixin,AuditedAdmin):
     state_fields=('published',)
     state_words={'published':('منتشرشده','پیش‌نویس')}
     change_form_template='admin/portal/post/change_form.html'
-    list_display=['title','published','author','updated_at'];list_filter=['published'];search_fields=['title'];prepopulated_fields={'slug':('title',)}
-    readonly_fields=['current_cover','author','created_at','updated_at']
+    form=PostForm
+    list_display=['title','focus_keyword','published','author','updated_at']
+    list_filter=['published','seo_noindex'];search_fields=['title','seo_title','focus_keyword','seo_keywords','slug']
+    readonly_fields=['current_cover','search_preview','author','created_at','first_published_at','updated_at']
+    fieldsets=[
+        ('محتوای مقاله',{'fields':['title','summary','body','cover_art','current_cover']}),
+        ('سئو و نمایش در جست‌وجو',{'fields':['slug','focus_keyword','seo_keywords','seo_title','seo_description','cover_alt','search_preview']}),
+        ('تنظیمات پیشرفتهٔ سئو',{'classes':('collapse',),'fields':['seo_canonical','seo_noindex']}),
+        ('انتشار',{'fields':['published','author','created_at','first_published_at','updated_at']}),
+    ]
+    def get_prepopulated_fields(self,request,obj=None):
+        return {} if obj and (obj.published or obj.first_published_at) else {'slug':('title',)}
+    def get_readonly_fields(self,request,obj=None):
+        base=super().get_readonly_fields(request,obj)
+        return [*base,'slug'] if obj and (obj.published or obj.first_published_at) else base
+    @admin.display(description='پیش‌نمایش نتیجهٔ جست‌وجو')
+    def search_preview(self,obj):
+        from django.template.loader import render_to_string
+        from .journal_seo import ORIGIN,post_seo
+        return render_to_string('admin/portal/post/seo_preview.html',{'meta':post_seo(obj) if obj else {},
+            'origin':ORIGIN,'slug':obj.slug if obj else '','article':obj})
     @admin.display(description='پیش‌نمایش جلد')
     def current_cover(self,obj):
         if not obj or not obj.pk:return 'پس از ذخیره نمایش داده می‌شود.'

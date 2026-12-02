@@ -1,0 +1,7 @@
+.journal-serp{max-width:40rem;min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:1.75;color:var(--body-fg)}
+.journal-serp__sample{border:1px solid var(--hairline-color);border-radius:.7rem;padding:.8rem 1rem;margin-bottom:.6rem;background:var(--body-bg)}
+.journal-serp__sample>*{display:block}
+.journal-serp__sample bdi{font-size:.8rem;text-align:right}
+.journal-serp__sample strong{font-size:1.14rem;color:var(--link-fg);margin:.35rem 0}
+.journal-serp__sample p,.journal-serp>p{margin:.25rem 0}
+.journal-serp>small,.journal-serp>p{font-size:.83rem;color:var(--body-quiet-color)}

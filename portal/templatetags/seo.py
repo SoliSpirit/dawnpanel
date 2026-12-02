@@ -4,7 +4,8 @@ from django.utils.safestring import mark_safe
 from django.templatetags.static import static
 from django.utils.encoding import iri_to_uri
 from portal.catalog_pages import section_url
-from .storefront import product_image,post_image,storefront_description
+from portal.journal_seo import post_seo
+from .storefront import product_image,post_image,post_image_alt,storefront_description
 register=template.Library()
 @register.simple_tag(takes_context=True)
 def structured_data(context):
@@ -18,12 +19,15 @@ def structured_data(context):
         data={'@context':'https://schema.org','@type':'CollectionPage','name':heading,
               'description':context['description'],'url':page_seo(context)['canonical'],'inLanguage':'fa-IR'}
     if post:
-        data={'@context':'https://schema.org','@type':'BlogPosting','headline':post.title,'description':post.summary,'datePublished':post.created_at.isoformat(),'dateModified':post.updated_at.isoformat(),'url':base+post.get_absolute_url(),'inLanguage':'fa-IR','author':{'@type':'Organization','name':'تحریریه دان پنل','url':base+'/about/'},'publisher':{'@type':'Organization','name':'دان پنل','url':base}}
+        meta=post_seo(post)
+        data={'@context':'https://schema.org','@type':'BlogPosting','headline':post.title,'description':meta['description'],'datePublished':post.publication_time.isoformat(),'dateModified':post.updated_at.isoformat(),'url':meta['url'],'inLanguage':'fa-IR','author':{'@type':'Organization','name':'تحریریه دان پنل','url':base+'/about/'},'publisher':{'@type':'Organization','name':'دان پنل','url':base}}
+        if meta['terms']:data['keywords']=meta['terms']
+        if meta['title']!=post.title:data['alternativeHeadline']=meta['title']
     elif product:
         data={'@context':'https://schema.org','@type':'Service','name':product.name,'description':product.seo_description or storefront_description(product),'url':base+product.get_absolute_url(),'serviceType':product.get_platform_display(),'provider':{'@type':'Organization','name':'دان پنل','url':base}}
     if post:
         data['image']=base+post_image(post)
-        data['mainEntityOfPage']={'@type':'WebPage','@id':base+post.get_absolute_url()}
+        data['mainEntityOfPage']={'@type':'WebPage','@id':meta['url']}
     if product:
         data['image']='https://dawnpanel.ir'+product_image(product)
         if product.platform=='ai':
@@ -68,4 +72,8 @@ def page_seo(context):
     if page and page.number>1 and not filtered:
         canonical+='?page='+str(page.number)
         title+=' | صفحه '+str(page.number)
-    return {'title':title,'description':description,'image':'https://dawnpanel.ir'+image,'canonical':canonical,'robots':'noindex,nofollow' if private else 'noindex,follow' if filtered else 'index,follow,max-image-preview:large'}
+    post=context.get('post')
+    result={'title':title,'description':description,'canonical':canonical}
+    if post:result.update(post_seo(post))
+    return {**result,'image':'https://dawnpanel.ir'+image,'image_alt':post_image_alt(post) if post else title,
+            'robots':'noindex,nofollow' if private else 'noindex,follow' if filtered or (post and post.seo_noindex) else 'index,follow,max-image-preview:large'}
