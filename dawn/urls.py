@@ -1,5 +1,5 @@
 from django.contrib import admin
-from django.urls import path
+from django.urls import path,re_path
 from django.shortcuts import redirect
 from portal import views as v
 from portal import chat
@@ -11,7 +11,7 @@ from django.conf.urls.static import static
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
 urlpatterns.insert(0,path('go/<slug:code>/',v.campaign,name='campaign'))
-urlpatterns.insert(0,path('rates/',v.exchange_board,name='exchange_rates'))
+urlpatterns.insert(0,re_path(r'^rates/?$',v.removed_page))
 urlpatterns.insert(0,path('services/category/<slug:section_key>/',v.catalog_section,name='catalog_section'))
 urlpatterns[:0]=[path('account/charge/crypto/',crypto_topups.crypto_request,name='crypto_request'),
                   path('staff/ticket/<int:pk>/settle-crypto/',crypto_topups.settle_view,name='settle_crypto')]

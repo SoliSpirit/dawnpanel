@@ -9,7 +9,7 @@ They include a Persian heading and buying guidance, plan links, a self-canonical
 CollectionPage data and breadcrumbs. A simple old `?section=…` link redirects
 permanently; search/sort/filter combinations and empty listings are not indexing
 targets. Pagination is self-canonical. The sitemap includes live categories, public
-plans, articles and `/rates/`. There is no change to eligibility for private or
+plans and indexable articles. There is no change to eligibility for private or
 Telegram-only inventory.
 
 **Owner handoff:** add the URL-prefix property `https://dawnpanel.ir/` at

@@ -5782,8 +5782,7 @@ def create_charge_handler():
             message = "💰 <b>شارژ دستی با رمزارز</b>\n\nبرای شارژ، با شمارهٔ همین حساب وارد سایت شوید و تیکت ثبت کنید. شبکه، آدرس و مبلغ نهایی را در همان تیکت هماهنگ کنید. مبنا «خرید از شما» است.\n\n"
             for c in crypto_list:
                 message += currency_quote_line(c)+"\n"
-            message += '\n<a href="https://dawnpanel.ir/rates/">تابلوی نرخ‌ها، مرجع و زمان آخرین نرخ</a>'
-            await update.message.reply_text(message, reply_markup=InlineKeyboardMarkup([[
+            await update.message.reply_text(message.rstrip(), reply_markup=InlineKeyboardMarkup([[
                 InlineKeyboardButton("ثبت تیکت شارژ رمزارزی",url="https://dawnpanel.ir/account/charge/crypto/")]]), parse_mode="HTML")
             return ConversationHandler.END
 

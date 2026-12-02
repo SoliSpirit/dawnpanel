@@ -1006,7 +1006,7 @@ class SecurityAndCommerceTests(TransactionTestCase):
         self.assertEqual(self.client.get('/services/category/telegram/').status_code,404)
         self.assertContains(self.client.get('/services/category/eitaa/'),'noindex,follow')
         urls=[n.text for n in ElementTree.fromstring(self.client.get('/sitemap.xml').content).findall('{*}url/{*}loc')]
-        self.assertIn('https://dawnpanel.ir'+path,urls);self.assertIn('https://dawnpanel.ir/rates/',urls)
+        self.assertIn('https://dawnpanel.ir'+path,urls);self.assertNotIn('https://dawnpanel.ir/rates/',urls)
         self.assertNotIn('https://dawnpanel.ir/services/category/eitaa/',urls)
         self.assertEqual(len(urls),len(set(urls)))
         with override_settings(GOOGLE_SITE_VERIFICATION='operator-verification'):
@@ -1170,15 +1170,16 @@ class SecurityAndCommerceTests(TransactionTestCase):
         CurrencyPricing.objects.create(currency=coin,source='nobitex')
         link='href="/account/charge/crypto/"'
         with patch('portal.crypto_topups.method_open',return_value=True):
-            for url in ('/rates/','/account/charge/'):
-                self.assertNotContains(self.client.get(url),link)
+            wallet=self.client.get('/account/charge/')
+            self.assertNotContains(wallet,link)
+            self.assertNotContains(wallet,'/rates/')
+            self.assertContains(wallet,'تا ثبت نرخ خرید معتبر')
             self.assertFalse(self.client.get('/account/charge/crypto/').context['has_rates'])
             CurrencyPricing.objects.filter(currency=coin).update(source='manual')
-            for url in ('/rates/','/account/charge/'):
-                self.assertContains(self.client.get(url),link)
+            self.assertContains(self.client.get('/account/charge/'),link)
             self.assertTrue(self.client.get('/account/charge/crypto/').context['has_rates'])
         with patch('portal.crypto_topups.method_open',return_value=False):
-            self.assertNotContains(self.client.get('/rates/'),link)
+            self.assertNotContains(self.client.get('/account/charge/'),link)
     def test_rate_limit(self):
         self.assertTrue(rate_limit('test',2,60));self.assertTrue(rate_limit('test',2,60));self.assertFalse(rate_limit('test',2,60))
     def test_phone_normalization(self):
@@ -1191,6 +1192,11 @@ class SecurityAndCommerceTests(TransactionTestCase):
     def test_public_pages_render(self):
         for url in ['/','/services/','/blog/','/login/','/privacy/','/terms/','/about/','/robots.txt','/sitemap.xml',self.product.get_absolute_url()]:
             self.assertEqual(self.client.get(url).status_code,302 if url=='/login/' else 200,url)
+        public=Client()
+        self.assertNotContains(public.get('/blog/'),'/rates/')
+        for path in ('/rates','/rates/'):
+            self.assertEqual(public.get(path).status_code,410)
+            self.assertEqual(public.head(path).status_code,410)
     def test_account_pages_render(self):
         for url in ['/account/','/account/orders/','/account/charge/','/account/tickets/']:
             self.assertEqual(self.client.get(url).status_code,200,url)
@@ -1228,7 +1234,7 @@ class SecurityAndCommerceTests(TransactionTestCase):
         return data
 
     def test_exchange_feed_updates_quote_not_product_or_wallet_and_requotes_both_channels(self):
-        from .exchange_rates import refresh_rates
+        from .exchange_rates import refresh_rates,currency_rates,Rates
         from .test_exchange_rates import book
         now=timezone.now()
         currency=Currency.objects.create(code='USDT',name='تتر',rate=85000,type='crypto')
@@ -1248,9 +1254,7 @@ class SecurityAndCommerceTests(TransactionTestCase):
         # .01 USDT × 285000 sale rate × 1.10 product markup = 3135; tax on the order.
         quote=pricing_for(self.product).quote(10)
         self.assertEqual((quote.subtotal,quote.tax_amount,quote.total),(31350,3135,34485))
-        board=self.client.get('/rates/')
-        self.assertContains(board,'۲۷۰٬۰۰۰');self.assertContains(board,'۲۸۵٬۰۰۰');self.assertNotContains(board,'Stars')
-        self.assertIn('no-store',board['Cache-Control'])
+        self.assertEqual(currency_rates(Currency.objects.get(pk=currency.pk)),Rates(270000,285000))
         self.wallet.balance=100000;self.wallet.save()
         target='test'
         with patch('portal.exchange_rates.fetch_source',return_value={'USDTIRT':book(now+timedelta(seconds=1),'2900000','2900000')}):
@@ -1341,7 +1345,8 @@ class SecurityAndCommerceTests(TransactionTestCase):
         p=CurrencyPricing.objects.get(currency=cur)
         self.assertEqual((p.source,p.candidate_bid,p.candidate_ask,p.buy_less,p.market_bid,p.published_at),
                          ('denapanel',4560,4560,0,None,None))
-        self.assertNotContains(self.client.get('/rates/'),'STAR')
+        with patch('portal.crypto_topups.method_open',side_effect=lambda key:key=='stars'):
+            self.assertIsNone(self.client.get('/account/charge/').context['star_buy'])
         page=self.client.get(url)
         for text in ('۴٬۵۶۰٬۰۰۰','۱٬۰۰۰','۴٬۵۶۰ تومان','۴٬۱۰۴',source_link('denapanel','STAR')):
             self.assertContains(page,text)
@@ -1363,7 +1368,8 @@ class SecurityAndCommerceTests(TransactionTestCase):
         self.assertEqual((cur.is_active,cur.rate,p.market_bid,p.market_ask),(True,3000,4600,4600))
         self.assertEqual(currency_rates(cur),Rates(4025,4692))
         approval=p.published_at
-        self.assertContains(self.client.get('/rates/'),'۴٬۰۲۵')
+        with patch('portal.crypto_topups.method_open',side_effect=lambda key:key=='stars'):
+            self.assertContains(self.client.get('/account/charge/'),'۴٬۰۲۵')
         with patch('portal.supplier_clients.read_json',return_value=dena_page(stars_html('5,000,000 تومان'))):
             self.client.post(url,{'_fetch':1})
         p.refresh_from_db();observed=p.candidate_at

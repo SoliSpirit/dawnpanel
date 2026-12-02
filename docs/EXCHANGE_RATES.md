@@ -5,8 +5,7 @@
 Each provider is contacted once per run. Choose one or more rows, edit the
 reference and/or the per-side margins, review the buy/sell prices, then publish.
 The periodic poller never publishes. A changed reference or a concurrent edit
-invalidates the selected batch; there is no partial publication. The public
-`/rates/` board lists only active currencies.
+invalidates the selected batch; there is no partial publication.
 
 * **Nobitex**: [public spot order books](https://apiv2.nobitex.ir/v3/orderbook/all).
   Match the exact `CODEIRT` book; these API prices are in **rial**. Divide by ten
@@ -54,9 +53,9 @@ Previously completed orders, receipts and refunds retain their original amounts.
 
 ## Ticket-only crypto top-ups
 
-The wallet and public rates pages link to `/account/charge/crypto/` only when
+The wallet links to `/account/charge/crypto/` only when
 the method is enabled and an active crypto has a usable buy rate. If approval
-expires, those pages explain why the request is unavailable. The Telegram
+expires, the wallet explains why the request is unavailable. The Telegram
 crypto button points to the same ticket workflow.
 The shared legacy `crypto` payment-method switch controls availability. The
 authenticated user selects an active crypto and quantity. The private ticket

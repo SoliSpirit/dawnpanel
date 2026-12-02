@@ -27,25 +27,8 @@ from .site_issues import report_dependency
 ORDER_DRAFT_AGE = timedelta(minutes=20)
 
 @never_cache
-@require_http_methods(['GET','HEAD'])
-def exchange_board(request):
-    from .crypto_topups import method_open
-    from .exchange_rates import SOURCES, currency_rates, RateError, source_link
-    rows=[]
-    now=timezone.now()
-    has_crypto=False
-    for currency in Currency.objects.filter(is_active=True).exclude(code='TOMAN').select_related('fx').order_by('code'):
-        policy=getattr(currency,'fx',None)
-        src=policy.source if policy else 'manual'
-        try:rates=currency_rates(currency,now=now)
-        except RateError:rates=None
-        if rates and currency.type=='crypto':has_crypto=True
-        rows.append({'code':currency.code,'name':currency.name,'rates':rates,
-                     'source':SOURCES[src][0] if src in SOURCES else 'نرخ دستی فروشگاه',
-                     'url':source_link(src,currency.code),
-                     'at':policy.published_at if src in SOURCES else currency.updated_at})
-    return render(request,'exchange_rates.html',{'rows':rows,'crypto_open':method_open('crypto'),'has_crypto_rate':has_crypto,'title':'نرخ خرید و فروش ارز | دان‌پنل',
-        'description':'نرخ خرید از مشتری و نرخ فروش به مشتری به تومان، با مرجع و زمان ثبت نرخ.'})
+def removed_page(request):
+    return render(request,'410.html',{'title':'این صفحه حذف شده است.','private_page':True},status=410)
 
 
 def local_return_path(value):
@@ -475,7 +458,7 @@ def sitemap(request):
     from portal.templatetags.storefront import product_image,post_image
     from .journal_seo import post_seo
     items=families()
-    entries=[(path,None,None) for path in ['/','/services/','/rates/','/blog/','/contact/','/faq/','/about/','/terms/','/privacy/']]
+    entries=[(path,None,None) for path in ['/','/services/','/blog/','/contact/','/faq/','/about/','/terms/','/privacy/']]
     entries += [(section_url(key),None,None) for key in sorted({f.section for f in items} & SECTION_COPY.keys())]
     entries += [(p.get_absolute_url(),None,product_image(p)) for family in items for p in family.plans]
     entries += [(p.get_absolute_url(),p.updated_at.date().isoformat(),post_image(p))
