@@ -503,6 +503,30 @@ class PriceSyncTests(TransactionTestCase):
         self.link.refresh_from_db();self.product.refresh_from_db()
         self.assertEqual((self.product.price,self.link.proposed_price,self.link.review_status),(1000,1100,'pending'))
 
+    def test_draft_reuses_unique_whitespace_match_but_not_ambiguous_or_out_of_scope_category(self):
+        from django.contrib import admin
+        self._tools_staff('change_sourceproduct','change_product','add_product','add_category')
+        original=Category.objects.create(name='New  category')
+        Category.objects.create(name='New category ⭐')
+        url,_=self._report_with_additions()
+        def candidate():
+            return next(e for e in self.client.get(url).context['unlinked'] if e.external_id=='23')
+        e=candidate();self.assertFalse(e.new_category)
+        form={'event':e.pk,'stamp':e.draft_stamp,'decision':'add_draft'}
+        # A match that becomes ambiguous or leaves staff scope after preview
+        # must not silently select a category or create another on submit.
+        collision=Category.objects.create(name='New\tcategory')
+        self.assertIn('چند دسته',candidate().draft_note)
+        self.client.post(url,form);self.assertFalse(SourceProduct.objects.filter(external_id='23').exists())
+        collision.delete()
+        with patch.object(admin.site.get_model_admin(Category),'get_queryset',return_value=Category.objects.exclude(pk=original.pk)):
+            self.assertIn('دسترسی',candidate().draft_note)
+            self.client.post(url,form);self.assertFalse(SourceProduct.objects.filter(external_id='23').exists())
+        n=Category.objects.count()
+        self.assertEqual(self.client.post(url,form).status_code,302)
+        p=Product.objects.get(pk=SourceProduct.objects.get(external_id='23').product_id)
+        self.assertEqual((p.category_id,Category.objects.count(),p.is_active),(original.pk,n,False))
+
     def test_add_draft_needs_valid_actor_offer_and_permissions_at_submission(self):
         from .models import SupplierCatalogSnapshot
         staff=self._tools_staff('change_sourceproduct','change_product','add_product')  # cannot create new categories

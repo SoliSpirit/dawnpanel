@@ -9,6 +9,9 @@ In **تغییرات منبع**, eligible new/discovered offers have their own **
 پیش‌نویس** action. It creates just that supplier ID as a hidden, inactive draft,
 using the displayed current feed terms. If its category is new, creating it
 requires category-add permission; existing products are never overwritten.
+If the supplier's spacing changed, the draft can reuse a unique existing
+category with the same normalized name. Emoji and punctuation still distinguish
+categories; ambiguous matches require review.
 In **قیمت‌های منتظر تأیید**, **تأیید همین قیمت** applies only that observation
 and preserves the merchant's current markup or fixed sale. Bulk approval is
 available on the pending-price tab; it doesn't import supplier additions.

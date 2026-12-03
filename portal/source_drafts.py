@@ -10,6 +10,7 @@ from django.db import IntegrityError,transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
+from .catalog_changes import clean_text
 from .models import Audit,Category,Product,ProductSaleOverride,ProductVisual,SourceChange,SourceProduct,SourceSyncSettings,SupplierCatalogSnapshot
 from .pricing import BusinessError,MAX_QUANTITY,MAX_TOTAL
 from .source_links import product_page
@@ -82,10 +83,18 @@ def signature(request,event,row):
 
 
 def category_for(request,site,name):
-    # Same deterministic category choice as the importer. Never create a
-    # duplicate to bypass an existing category outside this staff member's scope.
+    # Snapshots collapse whitespace; older imports kept the supplier's spacing.
+    # Database collations may also ignore emoji. Keep symbols and prefer an
+    # exact title; do not guess between candidates or bypass the admin's scope.
     ca=site.get_model_admin(Category)
-    c=Category.objects.filter(name=name).order_by('pk').first()
+    categories=Category.objects.only('pk','name').order_by('pk')
+    matches=[c for c in categories.filter(name=name) if c.name==name]
+    if not matches:
+        key=clean_text(name)
+        matches=[c for c in categories if clean_text(c.name)==key]
+    if len(matches)>1:
+        raise BusinessError('چند دسته با نام یکسان پیدا شد؛ پیش از افزودن محصول، دستهٔ درست را مشخص کنید.')
+    c=matches[0] if matches else None
     if c:
         if not ca.get_queryset(request).filter(pk=c.pk).exists():raise PermissionDenied
     elif not ca.has_add_permission(request):
