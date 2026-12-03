@@ -9,7 +9,7 @@ from django.db import connection, close_old_connections
 from django.test import SimpleTestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
-from .models import Category, Product, SourceProduct, SourceSyncSettings
+from .models import Category, LegacyUser, Order, Product, SourceProduct, SourceSyncSettings
 from .price_sync import apply_proposal, reject_proposal, sync_source
 from .services import BusinessError, public_products
 from .supplier_clients import DenaTable, SupplierError
@@ -24,15 +24,21 @@ class PriceSyncTests(TransactionTestCase):
         with connection.schema_editor() as editor:
             editor.create_model(Category)
             editor.create_model(Product)
+            editor.create_model(LegacyUser)
+            editor.create_model(Order)
 
     @classmethod
     def tearDownClass(cls):
         with connection.schema_editor() as editor:
+            editor.delete_model(Order)
+            editor.delete_model(LegacyUser)
             editor.delete_model(Product)
             editor.delete_model(Category)
         super().tearDownClass()
 
     def setUp(self):
+        Order.objects.all().delete()
+        LegacyUser.objects.all().delete()
         Product.objects.all().delete()
         Category.objects.all().delete()
         self.category=Category.objects.create(name='Test')
@@ -1243,6 +1249,45 @@ class PriceSyncTests(TransactionTestCase):
         pending=self.client.session['checkout']
         self.assertEqual((pending['product_id'],pending['quoted_total']),(self.product.pk,1100))
         self.assertFalse(SourceProduct.objects.filter(product_id=legacy.pk).exists())
+
+    @override_settings(CACHES={'default':{'BACKEND':'django.core.cache.backends.dummy.DummyCache'}})
+    def test_bestsellers_pool_real_purchases_without_changing_the_selected_plan(self):
+        from .models import OrderEvent
+        native=self.reviewed_pair()
+        def product(name,price=600,**fields):
+            return Product.objects.create(name=name,category=self.category,platform='ai',price=price,
+                          show_on_website=fields.pop('show_on_website',True),**fields)
+        annual=product('Annual',price=3000)
+        SourceProduct.objects.create(source='premstore',external_id='12',product_id=annual.pk,available=True,
+                last_price=annual.price,source_url=self.link.source_url,family_name=self.link.family_name)
+        pack=product('Large pack',price=500);similar=product('Another option')
+        hidden=product('Bot-only plan',show_on_website=False);sold=product('Unavailable plan')
+        sold.is_active=False;sold.save(update_fields=['is_active'])
+        user=LegacyUser.objects.create(user_id=101)
+        def purchase(p,*,status='completed',quantity=1,channel=None,total=800):
+            order=Order.objects.create(user=user,product_id=p.pk,product_name=p.name,quantity=quantity,total_price=total,
+                unit_price=800,tracking_code='private-receipt',target_link='private-target',status=status)
+            if channel:OrderEvent.objects.create(order=order,channel=channel)
+        purchase(native,channel='telegram');purchase(annual,channel='web');purchase(self.product)
+        purchase(pack,quantity=1000000);purchase(pack)
+        for state in ('pending','confirmed','cancelled','rejected'):purchase(similar,status=state)
+        purchase(similar,total=0)
+        for _ in range(5):purchase(hidden);purchase(sold)
+        home=self.client.get('/')
+        self.assertContains(home,'پرفروش‌های دان‌پنل')
+        self.assertEqual([(f.first.pk,f.completed_orders) for f in home.context['families']],[(self.product.pk,3),(pack.pk,2)])
+        self.assertNotContains(home,hidden.name);self.assertNotContains(home,'private-target')
+        family_url=home.context['families'][0].plans_url
+        self.assertContains(home,f'href="{family_url}"');self.assertNotContains(home,native.get_absolute_url())
+        ids=lambda response:[f.first.pk for f in response.context['page']]
+        self.assertEqual(ids(self.client.get('/ai/')),[self.product.pk,pack.pk,similar.pk,sold.pk])
+        self.assertEqual(ids(self.client.get('/ai/',{'sort':'price'})),[pack.pk,similar.pk,self.product.pk,sold.pk])
+        self.assertEqual(ids(self.client.get('/ai/',{'q':'Large pack'})),[pack.pk])
+        picker=self.client.get(family_url,{'plan':annual.pk})
+        self.assertEqual(picker.context['selected'].pk,annual.pk)
+        for page in [picker,self.client.get(annual.get_absolute_url())]:
+            self.assertEqual([f.first.pk for f in page.context['related']],[pack.pk,similar.pk,sold.pk])
+            self.assertContains(page,f'<form method="post" action="{annual.get_absolute_url()}">')
 
     def test_no_alias_can_bypass_supplier_stock_and_standalone_fallback_must_be_published(self):
         from .store_catalog import families

@@ -1,10 +1,10 @@
 {% load storefront ui %}
 {% if family.plans|length > 1 %}
-<a class="family-card family-plans-link" data-family-card href="{{ family.plans_url }}" aria-label="انتخاب از {{ family.plans|length|fa_number }} پلن {{ family.name }}">
+<a class="family-card family-plans-link" data-family-card href="{{ family.card_url }}" aria-label="انتخاب از {{ family.plans|length|fa_number }} پلن {{ family.name }}">
 {% elif family.sold_out or family.minimum == None %}
-<a class="family-card" data-family-card href="{{ family.url }}" aria-label="مشاهدهٔ جزئیات {{ family.first.name|customer_text }}">
+<a class="family-card" data-family-card href="{{ family.card_url }}" aria-label="مشاهدهٔ جزئیات {{ family.first.name|customer_text }}">
 {% else %}
-<a class="family-card family-buy-link" data-family-card href="{{ family.url }}#purchase" aria-label="خرید {{ family.first.name|customer_text }}">
+<a class="family-card family-buy-link" data-family-card href="{{ family.card_url }}" aria-label="خرید {{ family.first.name|customer_text }}">
 {% endif %}
   <span class="family-art-link">{% include 'partials/family_cover.html' %}</span>
   <span class="family-copy">

@@ -27,7 +27,7 @@
           {% if catalog_categories %}{% if kind_options %}<optgroup label="اشتراک‌ها و ابزارها">{% endif %}{% for item in catalog_categories %}<option value="{{ item.pk }}"{% if category == item.pk|stringformat:'s' %} selected{% endif %}>{{ item.name|customer_text }}</option>{% endfor %}{% if kind_options %}</optgroup>{% endif %}{% endif %}
           {% if kind_options %}<optgroup label="خدمات پیام‌رسان‌ها">{% for kind in kind_options %}<option value="{{ kind.key }}"{% if category == kind.key %} selected{% endif %}>{{ kind.label }}</option>{% endfor %}</optgroup>{% endif %}
         </select>{% endif %}
-        <label for="store-sort">مرتب‌سازی</label><select id="store-sort" name="sort"><option value="">پیشنهاد فروشگاه</option><option value="price"{% if sort == 'price' %} selected{% endif %}>ارزان‌ترین</option><option value="-price"{% if sort == '-price' %} selected{% endif %}>گران‌ترین</option></select>
+        <label for="store-sort">مرتب‌سازی</label><select id="store-sort" name="sort"><option value="">پرفروش‌ترین</option><option value="price"{% if sort == 'price' %} selected{% endif %}>ارزان‌ترین</option><option value="-price"{% if sort == '-price' %} selected{% endif %}>گران‌ترین</option></select>
         <button class="button full" type="submit">نمایش محصولات</button>
       </form>
       <a class="store-reset" href="{{ catalog_path }}{% if not section and platform %}?platform={{ platform }}{% elif collection %}?collection={{ collection }}{% endif %}">پاک‌کردن فیلترها</a>

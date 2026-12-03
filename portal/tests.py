@@ -828,6 +828,26 @@ class SecurityAndCommerceTests(TransactionTestCase):
     def test_banned_user_cannot_order(self):
         self.wallet.is_banned=True;self.wallet.save()
         with self.assertRaises(BusinessError): self.buy()
+
+    @override_settings(CACHES={'default':{'BACKEND':'django.core.cache.backends.dummy.DummyCache'}})
+    def test_first_fulfilled_purchase_reaches_the_homepage_and_first_catalogue_page(self):
+        # This family starts beyond page one, even with no sales for any competitor.
+        for i in range(13):
+            Product.objects.create(category=self.category,name=f'Service {i}',price=10,platform='rubika',show_on_website=True)
+        latest=Product.objects.create(category=self.category,name='Newest option',price=900,platform='rubika',show_on_website=True)
+        listing='/services/?collection=messaging'
+        self.assertNotIn(latest.pk,[f.first.pk for f in self.client.get(listing).context['page']])
+        order=place_order(self.account,latest.pk,1,'private destination',uuid.uuid4(),900)
+        before=self.client.get('/')
+        self.assertContains(before,'پیشنهادهای فروشگاه');self.assertNotContains(before,'پرفروش‌های دان‌پنل')
+        change_order(None,order.pk,'completed','')
+        home=self.client.get('/')
+        self.assertEqual([f.first.pk for f in home.context['families']],[latest.pk])
+        self.assertContains(home,'پرفروش‌های دان‌پنل');self.assertContains(home,f'href="{latest.get_absolute_url()}#purchase"')
+        self.assertEqual(self.client.get(listing).context['page'][0].first.pk,latest.pk)
+        self.assertNotIn(latest.pk,[f.first.pk for f in self.client.get(listing+'&page=2').context['page']])
+        latest.show_on_website=False;latest.save(update_fields=['show_on_website'])
+        self.assertNotContains(self.client.get('/'),'پرفروش‌های دان‌پنل')
     def test_bot_visibility_independent(self):
         self.product.show_on_telegram=False;self.product.save()
         self.assertTrue(public_products().exists())

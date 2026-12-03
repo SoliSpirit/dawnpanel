@@ -21,7 +21,7 @@ from .models import *
 from .forms import *
 from .services import *
 from .publication import published_products
-from .store_catalog import families, category_tiles, filter_families, TAXONOMY, MESSAGING
+from .store_catalog import families, category_tiles, filter_families, by_purchases, home_features, related_families, TAXONOMY, MESSAGING
 from .catalog_pages import SECTION_COPY, section_url
 from .messenger_kinds import KINDS
 from .product_seo import plan_page
@@ -45,13 +45,8 @@ def local_return_path(value):
 
 def home(request):
     items=families()
-    subscriptions=[f for f in items if f.section not in MESSAGING]
-    # Lead with familiar products and include more than a single category.
-    picks=[]
-    for section in ('ai','music','design','business','development','education'):
-        match=next((f for f in reversed(subscriptions) if f.section==section),None)
-        if match: picks.append(match)
-    return render(request,'home.html',{'families':picks,
+    picks,bestsellers=home_features(items)
+    return render(request,'home.html',{'families':picks,'bestsellers':bestsellers,
         'categories':category_tiles(items),'posts':Post.objects.filter(published=True).order_by('-first_published_at','-pk')[:3],
         'title':'دان‌پنل | خرید اشتراک هوش مصنوعی و خدمات روبیکا، ایتا و بله',
         'description':'در دان‌پنل پلن‌های اشتراک هوش مصنوعی و ابزارهای دیجیتال را مقایسه کنید یا خدمات کانال روبیکا، ایتا و بله را با قیمت مشخص و کد پیگیری سفارش دهید.',
@@ -118,6 +113,8 @@ def catalog(request,section_key=None):
     if sort not in {'price','-price'}: sort=''
     if sort in {'price','-price'}:
         filtered.sort(key=lambda f:(f.minimum is None, (f.minimum or 0)*(-1 if sort=='-price' else 1)))
+    else:
+        filtered=by_purchases(filtered)
     label=next((row[1] for row in TAXONOMY if row[0]==(section or platform)),
                {'subscriptions':'اشتراک‌ها و ابزارها','messaging':'خدمات پیام‌رسان‌ها'}.get(collection,'همه محصولات'))
     page=_public_page(request,filtered,12)
@@ -171,7 +168,7 @@ def family_plans(request,pk):
     return render(request,'family_plans.html',{
         **comparison_context(family,p),'family_picker':True,'family':family,'selected':p,
         'orderable_count':sum(plan.catalog_price is not None for plan in family.plans),
-        'family_art':family_cover(family),'related':[f for f in items if f.section==family.section and f is not family][:4],
+        'family_art':family_cover(family),'related':related_families(items,family),
         'form':form,'pricing':pricing,'quote':quote,'display_total':quote.total if quote else None,
         'listed_total':listed_total,'sold_out':p.sold_out,'orderable':quote is not None,
         'title':f'مقایسه و انتخاب پلن‌های {family.name} | دان‌پنل',
@@ -247,10 +244,8 @@ def product(request,pk,slug=None):
             return response
     private=restored or request.method=='POST'
     page_copy=plan_page(p,family)
-    related=[f for f in items if f.section==family.section and f is not family]
-    if family.service_kind:related.sort(key=lambda f:f.service_kind!=family.service_kind)
     response=render(request,'product.html',{'product':p,'family':family,
-        'related':related[:4],
+        'related':related_families(items,family),
         'form':form,'pricing':pricing,'quote':quote,'display_total':quote.total if quote else None,'restored':restored,
         'orderable':minimum is not None,'editing':editing,'adjusted':adjusted,'private_page':private,
         'sold_out':p.sold_out,'listed_total':listed_total,

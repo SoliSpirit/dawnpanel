@@ -5,9 +5,10 @@ from functools import cached_property
 import re
 import unicodedata
 
-from .models import ProductVisual, SourceProduct
+from .models import Order, ProductVisual, SourceProduct
 from .catalog_aliases import web_aliases
-from django.db.models import BooleanField, Case, Value, When
+from django.core.cache import cache
+from django.db.models import BooleanField, Case, Count, Value, When
 from django.urls import reverse
 from .publication import published_products
 from .services import BusinessError, price_for, web_stock_hold
@@ -84,6 +85,7 @@ class Family:
     section: str
     plans: list
     imported: bool
+    completed_orders: int = 0
 
     @property
     def first(self):
@@ -98,6 +100,11 @@ class Family:
         # first is the cheapest orderable SKU and can change on any price or
         # stock update. Keep the comparison page address independent of that.
         return reverse('family_plans',args=[min(p.pk for p in self.plans)])
+
+    @property
+    def card_url(self):
+        if len(self.plans)>1:return self.plans_url
+        return self.url+('#purchase' if self.minimum is not None else '')
 
     @property
     def minimum(self):
@@ -189,7 +196,41 @@ def category_tiles(items):
     return [dict(key=key,name=name,symbol=symbol,description=description,
                  count=sum(f.section == key for f in items))
             for key,name,symbol,description in TAXONOMY
-            if any(f.section == key for f in items)]
+             if any(f.section == key for f in items)]
+
+
+def _completed_order_counts():
+    # One fulfilled purchase is one vote, regardless of pack size or price.
+    # Both channels share this order book, including orders before OrderEvent.
+    return dict(Order.objects.filter(status='completed',product_id__isnull=False,quantity__gt=0,total_price__gt=0)
+                .order_by().values('product_id').annotate(n=Count('pk')).values_list('product_id','n'))
+
+
+def by_purchases(items):
+    if not items:return []
+    # Only anonymous SKU totals are cached; availability and family membership
+    # still come from the current public catalogue on every request.
+    counts=cache.get_or_set('store:completed-orders-by-sku:v1',_completed_order_counts,60)
+    for f in items:
+        f.completed_orders=sum(counts.get(p.pk,0) for p in f.search_plans)
+    # Stable ties preserve the catalogue (or related-service) order.
+    return sorted(items,key=lambda f:(f.minimum is None,-f.completed_orders))
+
+
+def home_features(items):
+    available=by_purchases([f for f in items if f.minimum is not None])
+    best=[f for f in available if f.completed_orders][:4]
+    if best:return best,True
+    # A varied shelf of suggestions until there are actual purchases.
+    sections={f.section:f for f in available}
+    keys=dict.fromkeys(('ai','music','design','business','development','education',*sections))
+    return [sections[key] for key in keys if key in sections][:4],False
+
+
+def related_families(items,current):
+    candidates=[f for f in items if f.section==current.section and f is not current]
+    if current.service_kind:candidates.sort(key=lambda f:f.service_kind!=current.service_kind)
+    return by_purchases(candidates)[:4]
 
 
 def filter_families(items, *, section='', platform='', category='', query='', collection=''):
