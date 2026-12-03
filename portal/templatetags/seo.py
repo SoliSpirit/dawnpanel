@@ -5,10 +5,36 @@ from django.templatetags.static import static
 from django.utils.encoding import iri_to_uri
 from portal.catalog_pages import section_url
 from portal.journal_seo import post_seo
-from .storefront import product_image,post_image,post_image_alt,storefront_description
+from .storefront import post_image,post_image_alt
+from .ui import fa_number
 register=template.Library()
+
+
+def plan_entity(context,base):
+    p=context['product'];family=context['family'];page=context['plan_page']
+    url=base+p.get_absolute_url()
+    data={'@context':'https://schema.org','@type':'Product' if page['digital'] else 'Service',
+          '@id':url+'#plan','url':url,'mainEntityOfPage':url,'name':page['heading'],'category':family.label,
+          'description':page['description'],'image':base+context['plan_art']['image']}
+    if page['digital']:data['sku']=str(p.pk)
+    else:data.update(serviceType=family.label,provider={'@type':'Organization','name':'دان‌پنل','url':base})
+    if context.get('sold_out') or context.get('orderable'):
+        offer={'@type':'Offer','url':url,'availability':'https://schema.org/'+(
+            'OutOfStock' if context.get('sold_out') else 'InStock'),
+            'seller':{'@type':'Organization','name':'دان‌پنل','url':base},
+            'description':f'مبلغ سفارش برای {fa_number(p.min_order)} عدد'}
+        if context.get('listed_total') is not None:
+            offer.update(price=context['listed_total']*10,priceCurrency='IRR')
+            if p.min_order!=1:
+                offer['priceSpecification']={'@type':'UnitPriceSpecification','price':offer['price'],'priceCurrency':'IRR',
+                    'referenceQuantity':{'@type':'QuantitativeValue','value':p.min_order,'unitText':'عدد'}}
+        data['offers']=offer
+    return data
+
+
 @register.simple_tag(takes_context=True)
 def structured_data(context):
+    if context.get('private_page'):return ''
     request=context['request'];base='https://dawnpanel.ir'
     data={'@context':'https://schema.org','@type':'WebSite','name':'دان پنل','url':base,'inLanguage':'fa-IR','potentialAction':{'@type':'SearchAction','target':base+'/services/?q={search_term_string}','query-input':'required name=search_term_string'}}
     post=context.get('post');product=context.get('product')
@@ -23,32 +49,18 @@ def structured_data(context):
         data={'@context':'https://schema.org','@type':'BlogPosting','headline':post.title,'description':meta['description'],'datePublished':post.publication_time.isoformat(),'dateModified':post.updated_at.isoformat(),'url':meta['url'],'inLanguage':'fa-IR','author':{'@type':'Organization','name':'تحریریه دان پنل','url':base+'/about/'},'publisher':{'@type':'Organization','name':'دان پنل','url':base}}
         if meta['terms']:data['keywords']=meta['terms']
         if meta['title']!=post.title:data['alternativeHeadline']=meta['title']
-    elif product:
-        data={'@context':'https://schema.org','@type':'Service','name':product.name,'description':product.seo_description or storefront_description(product),'url':base+product.get_absolute_url(),'serviceType':product.get_platform_display(),'provider':{'@type':'Organization','name':'دان پنل','url':base}}
     if post:
         data['image']=base+post_image(post)
         data['mainEntityOfPage']={'@type':'WebPage','@id':meta['url']}
-    if product:
-        data['image']='https://dawnpanel.ir'+product_image(product)
-        if product.platform=='ai':
-            data['@type']='Product'
-            data['sku']=str(product.pk)
-            data.pop('serviceType',None)
-            data.pop('provider',None)
-        if context.get('sold_out') or context.get('orderable'):
-            offer={'@type':'Offer','url':data['url'],'availability':'https://schema.org/'+(
-                'OutOfStock' if context.get('sold_out') else 'InStock'),'seller':{'@type':'Organization','name':'دان پنل'},
-                'description':f'مبلغ برای {product.min_order} عدد طبق شرایط محصول'}
-            if context.get('listed_total') is not None:offer.update(price=context['listed_total']*10,priceCurrency='IRR')
-            data['offers']=offer
-    if data['@type']!='Product': data['inLanguage']='fa-IR'
+    if context.get('plan_page'):data=plan_entity(context,base)
+    if data['@type'] not in ('Product','Service'): data['inLanguage']='fa-IR'
     payload=json.dumps(data,ensure_ascii=False).replace('<','\\u003c').replace('>','\\u003e').replace('&','\\u0026')
     result='<script type="application/ld+json">'+payload+'</script>'
     trail=None
-    if product:
+    if context.get('plan_page'):
         trail=[('خانه','/'),('فروشگاه','/services/')]
         if context.get('family'):trail.append((context['family'].label,section_url(context['family'].section)))
-        trail.append((product.name,product.get_absolute_url()))
+        trail.append((context['plan_page']['heading'],product.get_absolute_url()))
     elif context.get('landing'):trail=[('خانه','/'),('فروشگاه','/services/'),(context['catalog_heading'],section_url(context['landing']))]
     elif post:trail=[('خانه','/'),('مجله دان‌پنل','/blog/'),(post.title,post.get_absolute_url())]
     if trail:
@@ -64,7 +76,8 @@ def page_seo(context):
     request=context['request'];product=context.get('product')
     title=context.get('title') or 'دان پنل | اشتراک هوش مصنوعی و خدمات دیجیتال'
     description=context.get('description') or 'فروشگاه اشتراک هوش مصنوعی و خدمات پیام‌رسان با حساب یکپارچه و پشتیبانی تیکتی در دان پنل.'
-    image=product_image(product) if product else post_image(context['post']) if context.get('post') else static('artwork/hero-light.webp')
+    art=context.get('plan_art')
+    image=art['image'] if art else post_image(context['post']) if context.get('post') else static('artwork/hero-light.webp')
     private=context.get('private_page') or request.path.startswith(('/account/','/login/','/admin/','/manage/','/staff/','/payment/'))
     filtered=context.get('landing_empty') or any(request.GET.get(key) for key in ('q','platform','category','section','sort','collection'))
     canonical='https://dawnpanel.ir'+iri_to_uri(product.get_absolute_url() if product else context.get('catalog_path',request.path))
@@ -75,5 +88,8 @@ def page_seo(context):
     post=context.get('post')
     result={'title':title,'description':description,'canonical':canonical}
     if post:result.update(post_seo(post))
-    return {**result,'image':'https://dawnpanel.ir'+image,'image_alt':post_image_alt(post) if post else title,
+    if not private and context.get('plan_page',{}).get('digital'):
+        result['og_type']='product'
+        if context.get('listed_total') is not None:result['price_irr']=context['listed_total']*10
+    return {**result,'image':'https://dawnpanel.ir'+image,'image_alt':art['alt'] if art else post_image_alt(post) if post else title,
             'robots':'noindex,nofollow' if private else 'noindex,follow' if filtered or (post and post.seo_noindex) else 'index,follow,max-image-preview:large'}

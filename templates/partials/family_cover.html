@@ -1,5 +1,5 @@
 {% load storefront %}
-{% family_cover family cover_product as artwork %}
+{% if not artwork %}{% family_cover family cover_product as artwork %}{% endif %}
 <picture class="theme-picture">
   {% if artwork.light %}<source data-theme-light srcset="{{ artwork.light }}" media="not all">{% endif %}
   <img src="{{ artwork.image }}" alt="{{ cover_alt|default:'' }}" width="960" height="640" decoding="async"

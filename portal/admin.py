@@ -59,6 +59,11 @@ class ProductAdmin(PriceToolsAdminMixin,StateListMixin,AuditedAdmin):
     list_hint='فروش محصول و نمایش آن در سایت و ربات را جداگانه تنظیم کن. هر تغییر همان لحظه ذخیره می‌شود.'
     form=ProductImageForm
     change_form_template='admin/portal/product/change_form.html'
+    def get_urls(self):
+        from django.urls import path
+        from .admin_product_seo import edit_plan
+        return [path('<int:pk>/page-copy/',self.admin_site.admin_view(lambda request,pk:edit_plan(request,self,pk)),
+                     name='product_page_copy')]+super().get_urls()
     def get_changeform_initial_data(self,request):
         return {'platform':'rubika','show_on_website':True,**super().get_changeform_initial_data(request)}
     def render_change_form(self,request,context,add=False,change=False,form_url='',obj=None):

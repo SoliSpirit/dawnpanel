@@ -395,6 +395,17 @@ class ProductVisual(models.Model):
         verbose_name_plural='تصاویر محصولات'
 
 
+class ProductPageCopy(models.Model):
+    """Editorial settings for a single web SKU, outside the shared bot table."""
+    product=models.OneToOneField(Product,primary_key=True,on_delete=models.CASCADE,db_constraint=False,related_name='page_copy')
+    heading=models.CharField('عنوان صفحه و جست‌وجو',max_length=110,blank=True)
+    intro=models.CharField('معرفی همین پلن',max_length=160,blank=True)
+    buying_note=models.CharField('نکتهٔ پیش از انتخاب',max_length=420,blank=True)
+    guide=models.ForeignKey('Post',verbose_name='راهنمای مرتبط مجله',null=True,blank=True,on_delete=models.SET_NULL)
+    class Meta:
+        default_permissions=()
+
+
 class ProductTax(models.Model):
     # Managed sidecar: the legacy bot's products table/column order is unchanged.
     product=models.OneToOneField(Product,primary_key=True,on_delete=models.CASCADE,

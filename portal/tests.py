@@ -754,6 +754,77 @@ class SecurityAndCommerceTests(TransactionTestCase):
         self.assertContains(self.client.get('/ai/?q=ChatGPT'),'noindex,follow')
         self.assertContains(self.client.get('/ai/'),'index,follow,max-image-preview:large')
 
+    def test_plan_copy_editor_is_scoped_and_never_resaves_the_offer(self):
+        import json,re
+        from django.urls import reverse
+        p=self.product
+        editor=reverse('admin:product_page_copy',args=[p.pk]);url=p.get_absolute_url()
+        p.seo_description='توضیح انتخابی مدیر';p.save(update_fields=['seo_description'])
+        guide=Post.objects.create(title='راهنمای مربوط',slug='plan-guide',summary='معرفی',body='متن',author=self.user,published=True)
+        draft=Post.objects.create(title='راهنمای منتشرنشده',slug='unpublished-plan-guide',summary='خصوصی',body='خصوصی',author=self.user)
+        data={'heading':'واکنش «نمونه» از {min} عدد','intro':'انتخاب یک واکنش برای همین پست با مبنای {pack} عدد.',
+              'buying_note':'نشانی پست را بررسی کنید.','description':p.seo_description,'guide':guide.pk,
+              'name':'نباید عوض شود','price':'1','show_on_website':'','show_on_telegram':'','min_order':'1'}
+        self._grant_list_permissions('view_product')
+        self.assertEqual(self.client.post(editor,data).status_code,404)
+        self.assertFalse(ProductPageCopy.objects.exists())
+        self._grant_list_permissions('change_product')
+        self.assertNotContains(self.client.get(editor),draft.title)
+        self.assertContains(self.client.post(editor,{**data,'guide':draft.pk}),'errorlist')
+        ProductSaleOverride.objects.create(product=p,amount=1234,units=p.price_per)
+        ProductTax.objects.create(product=p,percent=10)
+        b=list(Product.objects.filter(pk=p.pk).values())
+        self.assertEqual(self.client.post(editor,data).status_code,302)
+        self.assertEqual(b,list(Product.objects.filter(pk=p.pk).values()))
+        self.assertTrue(Audit.objects.filter(action='product.page_copy',object_ref=str(p.pk)).exists())
+        page=Client().get(url)
+        self.assertContains(page,'<h1>واکنش «نمونه» از ۱۰ عدد</h1>')
+        self.assertContains(page,'مبنای ۱۰۰ عدد');self.assertContains(page,data['buying_note'])
+        self.assertContains(page,guide.get_absolute_url());self.assertNotContains(page,draft.slug)
+        offer=json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>',page.content.decode()).group(1))
+        self.assertEqual((offer['@type'],offer['description'],offer['offers']['price']),('Service',p.seo_description,1370))
+        self.assertEqual(offer['offers']['priceSpecification']['referenceQuantity']['value'],10)
+        self.assertEqual(offer['url'],'https://dawnpanel.ir'+url)
+        guide.published=False;guide.save(update_fields=['published'])
+        self.assertNotContains(Client().get(url),guide.get_absolute_url())
+        Product.objects.filter(pk=p.pk).update(min_order=25,seo_description='')
+        page=Client().get(url);self.assertContains(page,'<h1>واکنش «نمونه» از ۲۵ عدد</h1>')
+        self.assertEqual(page.context['description'],page.context['plan_page']['intro'])
+        self.assertContains(page,'<link rel="canonical" href="https://dawnpanel.ir'+url+'">')
+
+    def test_subscription_and_stock_hold_share_one_hero_and_accurate_public_offer(self):
+        import json,re
+        from xml.etree import ElementTree as ET
+        from .gallery_alt import GALLERY_ALT
+        from .product_art import BRANDS,SERVICE_TITLES
+        from .product_media import save_product_picture
+        audited_keys={key for key,_,_,_ in BRANDS}|{f'{k}-{pk}' for k in ('ai','rubika','bale','eitaa') for pk in SERVICE_TITLES[k]}
+        self.assertFalse(audited_keys-GALLERY_ALT.keys())
+        p=self.product;p.platform='other';p.min_order=p.max_order=p.price_per=1;p.name='پلن سه‌ماهه';p.save()
+        l=SourceProduct.objects.create(product_id=p.pk,source='premstore',external_id='87',last_price=p.price,available=True,
+                                      family_name='اسپاتیفای (Spotify)',source_url='https://premstore.ir/product/spotify/')
+        url=p.get_absolute_url();base='https://dawnpanel.ir';client=Client()
+        def verify(available,alt,art):
+            page=client.get(url)
+            self.assertContains(page,'<meta property="og:type" content="product">')
+            self.assertContains(page,'<meta property="og:image:alt" content="'+alt+'">')
+            self.assertContains(page,'<meta name="twitter:image" content="'+base+art+'">')
+            self.assertContains(page,f'<img src="{art}" alt="{alt}"')
+            schemas=[json.loads(s) for s in re.findall(r'<script type="application/ld\+json">(.*?)</script>',page.content.decode())]
+            prod,crumb=schemas
+            self.assertEqual((prod['@type'],prod['sku'],prod['image']),('Product',str(p.pk),base+art))
+            self.assertEqual((prod['offers']['price'],prod['offers']['availability']),(10000,'https://schema.org/'+available))
+            self.assertEqual(crumb['itemListElement'][-1]['item'],prod['url'])
+            entries=ET.fromstring(client.get('/sitemap.xml').content).findall('{*}url')
+            self.assertEqual([e.findtext('{*}image/{*}loc') for e in entries if e.findtext('{*}loc')==base+url],[base+art])
+        verify('InStock',GALLERY_ALT['spotify'],'/static/artwork/product-gallery/spotify.webp')
+        save_product_picture(p,Mock(cleaned_data={'picture_alt':'عکس انتخابی مدیر'}))
+        verify('InStock','عکس انتخابی مدیر','/static/artwork/product-gallery/spotify.webp')
+        l.available=False;l.save(update_fields=['available'])
+        ProductVisual.objects.filter(product_id=p.pk).update(night_image='products/only-night.webp')
+        verify('OutOfStock','عکس انتخابی مدیر','/media/products/only-night.webp')
+        self.assertNotContains(client.get(url),'name="quantity"')
+
     def test_banned_user_cannot_order(self):
         self.wallet.is_banned=True;self.wallet.save()
         with self.assertRaises(BusinessError): self.buy()
@@ -1157,7 +1228,9 @@ class SecurityAndCommerceTests(TransactionTestCase):
 
     def test_edit_order_review_recalls_private_selection_and_requires_a_new_confirmation(self):
         url=self.product.get_absolute_url()
-        self.client.post(url,{'quantity':23,'target':'sample-delivery'})
+        private=self.client.post(url,{'quantity':23,'target':'sample-delivery'})
+        self.assertNotContains(private,'application/ld+json')
+        self.assertNotContains(private,'product:price:amount')
         old=self.client.session['checkout']
         self.assertNotContains(self.client.get(url),'sample-delivery')
         edited=self.client.post(url,{'edit_checkout':old['key']})

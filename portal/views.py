@@ -22,6 +22,8 @@ from .services import *
 from .publication import published_products
 from .store_catalog import families, category_tiles, filter_families, TAXONOMY, MESSAGING
 from .catalog_pages import SECTION_COPY, section_url
+from .product_seo import plan_page
+from .templatetags.storefront import family_cover
 from .site_issues import report_dependency
 
 ORDER_DRAFT_AGE = timedelta(minutes=20)
@@ -190,12 +192,13 @@ def product(request,pk,slug=None):
             response['Cache-Control']='private, no-store'
             return response
     private=restored or request.method=='POST'
+    page_copy=plan_page(p,family)
     response=render(request,'product.html',{'product':p,'family':family,
         'related':[f for f in items if family and f.section==family.section and f is not family][:4],
         'form':form,'pricing':pricing,'quote':quote,'display_total':quote.total if quote else None,'restored':restored,
         'orderable':minimum is not None,'editing':editing,'adjusted':adjusted,'private_page':private,
         'sold_out':p.sold_out,'listed_total':listed_total,
-        'title':p.name+' | دان‌پنل','description':p.seo_description or (p.name+'؛ مشاهده قیمت، شرایط سفارش و پشتیبانی در دان پنل.')[:160]})
+        'plan_page':page_copy,'plan_art':family_cover(family,p),'title':page_copy['title'],'description':page_copy['description']})
     if private: response['Cache-Control']='private, no-store'
     return response
 
@@ -457,12 +460,12 @@ def robots(request): return HttpResponse('User-agent: *\nDisallow: /admin\nDisal
 
 def sitemap(request):
     from xml.sax.saxutils import escape
-    from portal.templatetags.storefront import product_image,post_image
+    from portal.templatetags.storefront import post_image
     from .journal_seo import post_seo
     items=families()
     entries=[(path,None,None) for path in ['/','/services/','/blog/','/contact/','/faq/','/about/','/terms/','/privacy/']]
     entries += [(section_url(key),None,None) for key in sorted({f.section for f in items} & SECTION_COPY.keys())]
-    entries += [(p.get_absolute_url(),None,product_image(p)) for family in items for p in family.plans]
+    entries += [(p.get_absolute_url(),None,family_cover(family,p)['image']) for family in items for p in family.plans]
     entries += [(p.get_absolute_url(),p.updated_at.date().isoformat(),post_image(p))
                 for p in Post.objects.filter(published=True,seo_noindex=False) if not p.seo_canonical or post_seo(p)['self_canonical']]
     body=[]

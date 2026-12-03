@@ -57,3 +57,20 @@ def product_copy(product):
     if product.need_link and (guide:=destination_guide(product)):
         return guide[1]
     return 'برای اطلاع از شرایط تحویل این محصول، پیش از ثبت سفارش با پشتیبانی دان‌پنل هماهنگ کنید.'
+
+
+_PRIVATE_HANDOFF={
+    'برای فعال‌سازی لازم است ایمیل و رمز اکانت اسپاتیفای خود را وارد کنید.':
+        'روش فعال‌سازی روی حساب اسپاتیفای را پیش از پرداخت بررسی کنید. رمز یا کد ورود را در فرم سفارش ننویسید.',
+    'فعال‌سازی با ورود به اکانت شما: موقع خرید ایمیل، رمز و کلید دومرحله‌ای (Authenticator) جیمیل رو وارد می‌کنید و چت‌ها و فایل‌هاتون سر جاش می‌مونه.':
+        'این انتخاب برای حساب شخصی گوگل معرفی شده است. رمز، کد یا کلید دومرحله‌ای را در فرم سفارش وارد نکنید؛ روش فعال‌سازی را پیش از خرید بررسی کنید.',
+    'فعال‌سازی از طریق سشن اکانت':
+        'پیش از خرید، روش فعال‌سازی روی حساب شخصی را بررسی کنید. اطلاعات نشست حساب یا کد ورود را در فرم سفارش وارد نکنید.',
+}
+
+
+def plan_details(product,family):
+    """Keep supplier evidence/merchant terms; its checkout isn't our order form."""
+    text=product_copy(product)
+    if not family.imported:return text
+    return '\n'.join(_PRIVATE_HANDOFF.get(line.strip(),line) for line in text.split('\n'))

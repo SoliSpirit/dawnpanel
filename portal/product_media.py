@@ -102,7 +102,7 @@ def save_product_picture(product,form):
     picture=form.cleaned_data.get('picture')
     night_picture=form.cleaned_data.get('night_picture')
     visual=ProductVisual.objects.filter(product_id=product.pk).first()
-    if picture or night_picture or visual or form.cleaned_data.get('plan_name') or form.cleaned_data.get('duration_months'):
+    if picture or night_picture or visual or any(form.cleaned_data.get(k) for k in ('plan_name','duration_months','picture_alt')):
         visual=visual or ProductVisual(product_id=product.pk,image='')
         if picture: visual.image=picture
         if night_picture: visual.night_image=night_picture

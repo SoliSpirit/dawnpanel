@@ -1,6 +1,7 @@
 from django import template
 from django.templatetags.static import static
 from portal.product_art import artwork_key, gallery_path
+from portal.gallery_alt import GALLERY_ALT
 from portal.pricing import pricing_for, BusinessError
 from portal.catalog_pages import section_url
 from portal.storefront_copy import product_copy
@@ -67,10 +68,12 @@ def family_cover(family, product=None):
     if visual:
         dark = (visual.night_image or visual.image).url
         light = (visual.image or visual.night_image).url
-        return {'image': dark, 'light': light}
+        alt=(product.visual.alt_text if product.visual else '') or visual.alt_text or 'تصویر '+product.name
+        return {'image': dark, 'light': light, 'alt':alt}
     key = (plan_key(product, family.name) if selected or not family.imported
            else artwork_key(product.pk, product.platform, family.name))
-    return {'image': static(gallery_path(key)), 'small': static(gallery_path(key, small=True))}
+    return {'image': static(gallery_path(key)), 'small': static(gallery_path(key, small=True)),
+            'alt':(product.visual.alt_text if product.visual else '') or GALLERY_ALT.get(key,'تصویر '+product.name)}
 
 @register.simple_tag
 def card_price(product):

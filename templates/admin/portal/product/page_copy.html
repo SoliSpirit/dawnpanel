@@ -1,0 +1,8 @@
+{% extends 'admin/base_site.html' %}
+{% block content %}
+<div dir="rtl">
+  <h2>{{ product.name }}</h2>
+  <p>این متن برای صفحهٔ همین پلن است. <a href="{% url 'admin:portal_product_change' product.pk %}">بازگشت به مشخصات محصول</a></p>
+  <form method="post">{% csrf_token %}{{ form.as_p }}<div class="submit-row"><input class="default" type="submit" value="ذخیرهٔ متن صفحه"></div></form>
+</div>
+{% endblock %}
