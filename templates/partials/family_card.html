@@ -7,7 +7,7 @@
       <strong class="family-title">{{ family.name }}</strong>
       <span class="family-card-bottom">
         <span>{% if family.sold_out %}<b>ناموجود</b>{% elif family.minimum != None %}{% if family.plans|length > 1 %}<small>از</small> {% endif %}<b>{{ family.minimum|number }}</b> <small>تومان{% if not family.subscription %} / {{ family.first.min_order|number }} عدد{% endif %}</small>{% else %}استعلام قیمت{% endif %}</span>
-        <span class="fold-action"><span class="when-folded">{% if family.plans|length > 1 %}{{ family.plans|length }} پلن{% else %}جزئیات{% endif %}</span><span class="when-open">بستن</span><i class="fold-chevron" aria-hidden="true"></i></span>
+        <span class="fold-action"><span class="when-folded">{% if family.plans|length > 1 %}{{ family.plans|length }} پلن{% elif family.sold_out or family.minimum == None %}جزئیات{% else %}خرید{% endif %}</span><span class="when-open">بستن</span><i class="fold-chevron" aria-hidden="true"></i></span>
       </span>
     </span>
   </summary>
