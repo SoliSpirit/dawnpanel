@@ -128,7 +128,9 @@ class PriceSyncTests(TransactionTestCase):
         second=self._due()['review_batch']
         self.link.refresh_from_db();self.assertEqual(self.link.observed_at,stamp)
         msg=telegram_digest(second)
-        self.assertNotIn('Original supplier plan',msg['text']);self.assertIn('۱ پیشنهاد قیمت منتظر تأیید',msg['text'])
+        self.assertNotIn('Original supplier plan',msg['text'])
+        current=PriceReviewBatch.objects.get(pk=second).items.get(product_id=p.pk)
+        self.assertIn(f'pr:{second}:1:detailp:{current.pk}',str(msg['reply_markup']))
         self.assertEqual([r[0] for r in list(csv.reader(io.StringIO(email_sheet(second,notified_only=True)[1])))[1:]],['Other plan'])
         self.assertEqual(list(OrderDelivery.objects.filter(operation__reference=str(second)).values_list('recipient',flat=True)),[71])
         self.assertEqual(list(ChatEmailDelivery.objects.filter(operation__reference=str(second)).values_list('recipient',flat=True)),[72])
@@ -192,6 +194,20 @@ class PriceSyncTests(TransactionTestCase):
         e=PriceReviewBatch.objects.get(pk=self._due()['review_batch']).changes.get()
         self.assertEqual((e.kind,e.field_rows),('basis',[('قیمت به‌ازای','هر ۱ عدد','هر ۱٬۰۰۰ عدد')]))
 
+    def test_digest_highlights_arrivals_without_listing_or_approving_other_changes(self):
+        from .models import PriceReviewBatch
+        from .telegram_reviews import telegram_digest,change_cards
+        self.rows[0].update(name='Original',price=1000,public_details={'eta':'slow'})
+        self.fetch()
+        self.rows[0].update(public_details={'eta':'fast'})
+        self.rows.append(dict(self.rows[0],external_id='22',name='<New & distinct>',price=300))
+        pk=self._due()['review_batch'];msg=telegram_digest(pk)
+        self.assertIn('محصول جدید: ۱',msg['text']);self.assertIn('تغییر زمان تکمیل: ۱',msg['text'])
+        self.assertNotIn('منتظر تأیید',msg['text']);self.assertNotIn(':pending:',str(msg['reply_markup']))
+        self.assertLessEqual(len(msg['text'].splitlines()),3)
+        batch=PriceReviewBatch.objects.get(pk=pk);arrival=batch.changes.get(external_id='22')
+        self.assertIn('&lt;New &amp; distinct&gt;',change_cards(batch,1,arrival.pk,alerts=True)['text'])
+
     def test_target_then_full_deduplicates_the_push_not_the_full_feed_history_and_detects_reversions(self):
         from .models import OperationNotice,PriceReviewBatch,SupplierCatalogSnapshot
         from .catalog_changes import field_rows
@@ -232,7 +248,7 @@ class PriceSyncTests(TransactionTestCase):
         self.assertEqual((e.before,e.after),(1000,1000));self.assertIn('۱٬۷۰۰ تومان',delta_amount(e,alert=True))
         page=self.client.get(f'/admin/prices/reviews/{b.pk}/')
         self.assertContains(page,'وضعیت این شناسه با فهرست کامل قبلی یکسان است')
-        self.assertIn('۱٬۷۰۰ تومان',telegram_digest(b.pk)['text'])
+        self.assertIn('از ۱٬۷۰۰ به ۱٬۰۰۰ تومان',telegram_digest(b.pk)['text'])
         self.rows[0]['price']=2100;target();self.rows=[dict(self.rows[0],external_id='12',price=300)]
         b=PriceReviewBatch.objects.get(pk=self._due()['review_batch']);e=b.changes.get(external_id='11')
         self.assertIn('۲٬۱۰۰ تومان',delta_amount(e,alert=True));self.assertIn('۱٬۰۰۰ تومان',delta_amount(e))
@@ -261,8 +277,8 @@ class PriceSyncTests(TransactionTestCase):
         self.rows[0].update(price=1200,public_details={'regular_price':'1200','sale_price':'1200','eta':'اول'})
         b=PriceReviewBatch.objects.get(pk=self._due()['review_batch']);i=b.items.get()
         msg=telegram_digest(b.pk)
-        self.assertIn('تغییر قیمت منبع · گزارش',msg['text']);self.assertIn('تغییر در ۱ محصول',msg['text'])
-        self.assertEqual(msg['text'].count('۱٬۰۰۰ تومان ←'),1)
+        self.assertIn('پریم‌استور',msg['text']);self.assertEqual(msg['text'].count('از ۱٬۰۰۰ به ۱٬۲۰۰ تومان'),1)
+        self.assertNotIn('قیمت حراج',msg['text'])
         def dest(button):
             u=urlsplit(button['url']);self.assertEqual((u.scheme,u.netloc,u.path),('https','dawnpanel.ir','/login/'))
             return parse_qs(u.query)['next'][0]
@@ -278,14 +294,14 @@ class PriceSyncTests(TransactionTestCase):
         # fixed sale after the scan; the count and all read views must agree.
         ProductSaleOverride.objects.create(product=self.product,units=1,amount=1425)
         self.assertFalse(live_pending(b).exists())
-        self.assertNotIn(':approveh:',str(telegram_digest(b.pk)))
+        self.assertNotIn(':detailp:',str(telegram_digest(b.pk)))
         self.assertNotIn(':approvea:',str(detail_card(b,i.pk,1,False)))
         header,row=csv.reader(io.StringIO(email_sheet(b.pk,notified_only=True)[1]))
         self.assertEqual(row[header.index('وضعیت')],'گزارش قدیمی')
         self.assertEqual(row[header.index('پیشنهاد تازه هنگام ثبت اعلان')],'بله')
         self.rows[0]['public_details']['eta']='دوم';b=PriceReviewBatch.objects.get(pk=self._due()['review_batch'])
-        msg=telegram_digest(b.pk);self.assertIn('تغییر زمان تقریبی تکمیل',msg['text'])
-        self.assertNotIn(':approveh:',str(msg))
+        msg=telegram_digest(b.pk);self.assertIn('تغییر زمان تکمیل',msg['text'])
+        self.assertNotIn(':detailp:',str(msg))
         header,row=csv.reader(io.StringIO(email_sheet(b.pk,notified_only=True)[1]))
         self.assertEqual(row[header.index('پیشنهاد تازه هنگام ثبت اعلان')],'خیر')
         op=OperationNotice.objects.get(reference=str(b.pk),topic='price_review')
@@ -426,9 +442,13 @@ class PriceSyncTests(TransactionTestCase):
         args=(71,71,'private',12)
         self.assertIn('تمام صفحه‌ها',telegram_action(*args,cb('ask'))['text']);self.assertEqual(batch.items.filter(decision='applied').count(),1)
         digest=telegram_digest(batch.pk)
-        self.assertEqual(digest['parse_mode'],'HTML');self.assertIn('اولین پیشنهاد',digest['text'])
+        self.assertEqual(digest['parse_mode'],'HTML')
+        self.assertLessEqual(len(digest['text'].splitlines()),4)
+        self.assertLessEqual(sum(map(len,digest['reply_markup']['inline_keyboard'])),4)
+        self.assertNotIn(':all:',str(digest));self.assertNotIn(':ask:',str(digest))
         index=telegram_action(*args,cb('pending'))
         self.assertIn('از ۳',index['text'])
+        self.assertIn(cb('ask'),str(index['reply_markup']))
         entry=index['reply_markup']['inline_keyboard'][0][0]
         card=telegram_action(*args,entry['callback_data'])
         self.assertIn('قیمت منبع',card['text']);self.assertIn('تومان',card['text'])
@@ -665,14 +685,14 @@ class PriceSyncTests(TransactionTestCase):
         from .telegram_reviews import telegram_digest,telegram_action
         self.product.name='<پکیج & آزمایشی>';self.product.save()
         pk=self.fetch()['review_batch'];item=PriceReviewItem.objects.get(batch_id=pk);msg=telegram_digest(pk)
-        self.assertIn('&lt;پکیج &amp; آزمایشی&gt;',msg['text']);self.assertNotIn('صفحهٔ ۱',msg['text'])
+        self.assertNotIn('صفحهٔ ۱',msg['text'])
         OrderDelivery.objects.filter(operation__reference=str(pk),operation__topic='price_review').update(message_id=33,state='sent')
         click=lambda data:telegram_action(71,71,'private',33,data)
         def opening(action):
             return next(b['callback_data'] for row in msg['reply_markup']['inline_keyboard'] for b in row
                         if f':{action}:' in b.get('callback_data',''))
-        first=click(opening('pending'))
-        card=click(first['reply_markup']['inline_keyboard'][0][0]['callback_data'])
+        card=click(opening('detailp'))
+        self.assertIn('&lt;پکیج &amp; آزمایشی&gt;',card['text'])
         self.assertIn('فروش پیش از مالیات',card['text'])
         self.assertFalse(item.decision)
         approved=card['reply_markup']['inline_keyboard'][0][0]['callback_data']
@@ -682,7 +702,7 @@ class PriceSyncTests(TransactionTestCase):
         self.product.refresh_from_db();self.assertEqual(self.product.price,1100)
 
     @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71]}})
-    def test_digest_rejects_only_displayed_proposal_without_touching_sale_or_rejecting_the_next_one(self):
+    def test_compact_digest_opens_review_before_a_decision_and_old_item_buttons_stay_bound(self):
         from django.core.exceptions import PermissionDenied
         from .models import Audit,OrderDelivery,PriceReviewBatch,ProductSaleOverride
         from .telegram_reviews import telegram_action,telegram_digest
@@ -695,17 +715,23 @@ class PriceSyncTests(TransactionTestCase):
         msg=telegram_digest(batch.pk);shown=batch.items.get(product_id=self.product.pk)
         controls={b['callback_data'].split(':')[3]:b['callback_data'] for row in msg['reply_markup']['inline_keyboard']
                   for b in row if 'callback_data' in b}
-        for verb in ('approveh','rejecth','recheckh'):
-            self.assertEqual(int(controls[verb].rsplit(':',1)[1]),shown.pk)
-            with self.assertRaises(PermissionDenied):click(controls[verb])  # not delivered
+        self.assertFalse({'approveh','rejecth','recheckh','ask','all'} & controls.keys())
+        with self.assertRaises(PermissionDenied):click(controls['pending'])  # not delivered
         OrderDelivery.objects.filter(operation__reference=str(batch.pk),recipient=71).update(state='sent',message_id=31)
+        index=click(controls['pending'])
+        choice=next(b['callback_data'] for row in index['reply_markup']['inline_keyboard'] for b in row if b['text']==self.product.name)
+        detail=click(choice);self.assertIn('۱٬۵۰۱',detail['text'])
+        self.assertFalse(batch.items.exclude(decision='').exists())
+        reject=next(b['callback_data'] for row in detail['reply_markup']['inline_keyboard'] for b in row
+                    if ':rejectp:' in b.get('callback_data',''))
+        self.assertEqual(int(reject.rsplit(':',1)[1]),shown.pk)
         for wrong in ((81,81,'private',31),(71,71,'private',32),(71,-100,'supergroup',31)):
-            with self.assertRaises(PermissionDenied):telegram_action(*wrong,controls['rejecth'])
+            with self.assertRaises(PermissionDenied):telegram_action(*wrong,reject)
         with self.assertRaises(PermissionDenied):click(f'pr:{batch.pk}:1:rejecth:0')
-        reply=click(controls['rejecth'])
+        reply=click(reject)
         self.assertIn('پیشنهاد رد شد',reply['text'])
-        self.assertIn('قبلاً بررسی',click(controls['rejecth'])['text'])
-        self.assertIn('قبلاً بررسی',click(controls['approveh'])['text'])
+        self.assertIn('قبلاً بررسی',click(reject)['text'])
+        self.assertIn('قبلاً بررسی',click(f'pr:{batch.pk}:1:approveh:{shown.pk}')['text'])
         shown.refresh_from_db();self.link.refresh_from_db();self.product.refresh_from_db()
         self.assertEqual((shown.decision,shown.final_sale,self.link.review_status,self.link.proposed_price,
                           self.product.price,self.product.fixed_sale),('rejected',None,'rejected',None,1000,1501))

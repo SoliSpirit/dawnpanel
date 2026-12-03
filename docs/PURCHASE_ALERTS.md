@@ -113,18 +113,20 @@ existing pricing method. A row also accepts an exact pre-tax selling amount in
 toman per displayed pack. This does not change the supplier's observed price or
 stack a markup on the entered amount. Choosing markup pricing explicitly removes
 the fixed sale. Historical rows link to a version-checked current-price editor.
-Telegram opens on a short digest; the pending index and the full catalog open
-separately. Tap a number to compare one item's supplier and selling prices and
-act on it. The digest's example and each live proposal have explicit approve,
-reject and supplier recheck buttons. A decision is bound to the displayed row;
+Telegram opens on a compact, read-only alert: supplier, report number and
+change type(s). A single price change can show both comparable supplier amounts;
+in a mixed report each affected ID counts once per change type. The proposal
+button opens the one live offer or a list of named buttons. The supplier and
+pre-tax selling amounts, approve/reject and recheck actions are on the selected
+offer. Group approval is on the pending list. A decision is bound to the displayed row;
 reject keeps the selling price and suppresses the same rejected quote on later checks.
 A recheck fetches only that supplier, observes only the chosen mapping and queues
 a new one-product report with its own message-bound controls. Bulk approval
 still has an explicit confirmation. Superseded observations,
 changed products and proposals older than 24 hours cannot overwrite newer prices.
 «صفحهٔ منبع» opens the supplier's current public product or service page beside the
-observed price, in the current-price editor and on the Telegram detail card. The
-digest links its first example and the emailed CSV includes a per-row URL.
+observed price, in the current-price editor and on the Telegram detail card.
+The emailed CSV includes a per-row supplier URL.
 Premstore variation links keep their plan parameters when supplied.
 
 Report links sent outside the site first open the normal login with a local

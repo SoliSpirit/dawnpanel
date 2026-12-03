@@ -1,11 +1,11 @@
-"""Mobile Telegram review: one digest, a short index, then one price comparison."""
+"""Mobile Telegram review: a short alert opens the exact change or price decision."""
+from collections import Counter
 from html import escape,unescape
 import re
 from time import monotonic
 
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
-from django.db.models import Count
 from django.utils.encoding import iri_to_uri
 
 from .models import OrderDelivery, PriceReviewBatch
@@ -16,7 +16,7 @@ from .price_sync import sync_source
 from .pricing import BusinessError
 from .review_queue import NAMES, batch_url, decide, digest_rows, display_row, live_pending,merchant_still_matches
 from .supplier_clients import SupplierError
-from .catalog_changes import PRICE_FIELDS,change_summary,changed_title,display_fields,excerpt_pair,observed_fields,overview,previous_quote
+from .catalog_changes import PRICE_FIELDS,changed_title,display_fields,excerpt_pair,observed_fields,overview,previous_quote
 from .templatetags.ui import fa_datetime, fa_number
 
 PER_PAGE = 5
@@ -83,11 +83,11 @@ def web(batch, item=None, *, editable=False):
     if item:
         if editable:url=batch_url(batch.pk,query={'item':item.pk},fragment=f'edit-item-{item.pk}')
         else:url=staff_link('admin:current_sale_price',[batch.pk,item.pk])
-    return {'text':'ویرایش قیمت در سایت' if item else 'باز کردن گزارش در سایت','url':url}
+    return {'text':'ویرایش قیمت در سایت' if item else 'گزارش در پنل','url':url}
 
 
 def item_controls(batch,i,view,page=1):
-    """Always bind actions, including the digest's example, to its displayed observation."""
+    """Always bind actions to the observation shown on the detail card."""
     keys=[]
     if i.status=='pending' and i.editable:
         keys.append([button(batch,'approve'+view,'✅ تأیید همین پیشنهاد',page=page,item=i.pk),
@@ -100,42 +100,60 @@ def item_controls(batch,i,view,page=1):
     return keys
 
 
+_TOPICS={'added':'محصول جدید','discovered':'تازه شناسایی‌شده','removed':'حذف از منبع',
+         'price':'تغییر قیمت','basis':'تغییر مبنای قیمت','availability':'تغییر موجودی',
+         'eta':'تغییر زمان تکمیل','edited':'تغییر مشخصات'}
+
+
+def _topics(event,alerts):
+    delta=event.delta or {}
+    if alerts:delta=delta.get('latest',delta)
+    kind=delta.get('kind',event.kind)
+    if kind in ('added','removed','discovered'):return {kind}
+    fields=set(delta.get('fields',{}))
+    if not fields:return {kind if kind in _TOPICS else 'edited'}
+    topics=set()
+    for topic,keys in (('price',PRICE_FIELDS),('basis',('basis',)),('availability',('available',)),('eta',('eta',))):
+        if fields.intersection(keys):
+            topics.add(topic);fields.difference_update(keys)
+    if fields:topics.add('edited')
+    return topics
+
+
 def digest(batch, notice=''):
-    if batch.kind=='recheck' and not batch.changes.filter(notice='change').exists():
-        only=batch.items.values_list('pk',flat=True).first()
-        if only:return detail_card(batch,only,1,False,notice=notice)
-    changed=batch.changes.exclude(notice='')
-    scoped=changed.exists()
-    qs=digest_rows(batch,live_pending(batch))
-    counts=list(qs.order_by('source').values('source').annotate(n=Count('pk')))
-    n=sum(r['n'] for r in counts)
-    summary=change_summary(batch,alerts=scoped)
-    title=summary['title'] if summary['total'] else 'بررسی قیمت منابع'
-    lines=[f'<b>{title} · گزارش {fa_number(batch.pk)}</b>', fa_datetime(batch.created_at), '']
-    if scoped or batch.catalog_sources:lines+=[summary['text'],'']
-    if scoped and summary['proposals']!=n:lines.append(f'پیشنهاد تازه هنگام ثبت گزارش: {fa_number(summary["proposals"])}')
-    lines+=[
-           f'<b>{fa_number(n)} پیشنهاد قیمت منتظر تأیید</b>' if n else 'اکنون پیشنهاد قیمت قابل تأییدی در این بخش نیست.']
-    if counts:lines.append('  ·  '.join(f'{escape(NAMES.get(r["source"],r["source"]))}: {fa_number(r["n"])}' for r in counts))
-    first=qs.select_related('link').first() if n else None
-    keys=[]
-    events=changed if scoped else batch.changes
-    for e in events.order_by('pk')[:3]:
-        lines+=['',f'<b>{name(e,64,alert=scoped)}</b> · {NAMES.get(e.source,e.source)} #{escape(e.external_id)}',delta_amount(e,alert=scoped,brief=True)]
-    if first:
-        i=display_row(first)
-        lines+=['','<b>اولین پیشنهاد</b>',name(i,80)+' · '+i.source_label+' #'+escape(i.link.external_id),
-                f'هر {money(i.units)} عدد · تومان، پیش از مالیات',
-                f'فروش هنگام بررسی: {money(i.sale_before)}',f'فروش پیشنهادی: <b>{money(i.sale_after)}</b>']
-        keys.extend(item_controls(batch,i,'h'))
-    if notice:lines+=['',notice]
-    nav=[button(batch,'items','همهٔ محصولات')]
-    if n:nav.insert(0,button(batch,'pending',f'فهرست {fa_number(n)} پیشنهاد'))
-    bottom=[web(batch)]
-    if n:bottom.insert(0,button(batch,'ask','تأیید همه…'))
-    if first:keys.append([button(batch,'basis','تنظیم مبنای همین محصول',item=first.pk)])
-    if scoped or batch.changes.exists():keys.insert(2,[button(batch,'events','مشاهدهٔ تغییرات منبع')])
-    return packet(lines,[*keys,nav,bottom])
+    alerts=batch.changes.exclude(notice='').exists()
+    events=list((batch.changes.exclude(notice='') if alerts else batch.changes.all()).order_by('pk'))
+    pending=digest_rows(batch,live_pending(batch))
+    # Derive the count and the single-item target from the same observation set.
+    ids=list(pending.order_by('pk').values_list('pk',flat=True))
+    sources={e.source for e in events} or set(batch.catalog_sources or {}) or set(
+        batch.items.order_by().values_list('source',flat=True).distinct())
+    source=' و '.join(NAMES[s] for s in sorted(sources) if s in NAMES)
+    label='بررسی مجدد' if batch.kind=='recheck' else 'گزارش'
+    lines=[f'<b>{source+" · " if source else ""}{label} {fa_number(batch.pk)}</b>']
+    if events:
+        counts=Counter(topic for e in events for topic in _topics(e,alerts))
+        if len(events)==1:
+            e=events[0];lines.append(name(e,82,alert=alerts))
+            before,units,_=previous_quote(e,alert=alerts)
+            # Compare amounts only when they refer to the same known pack.
+            if (counts.keys()=={'price'} and None not in (before,e.after) and before!=e.after
+                    and units and units==e.new_units):
+                lines.append(f'قیمت منبع برای {money(units)} عدد: از {money(before)} به {money(e.after)} تومان')
+            else:lines.append(' · '.join(text for k,text in _TOPICS.items() if counts[k]))
+        else:
+            labels=[f'{text}: {money(counts[k])}' for k,text in _TOPICS.items() if counts[k]]
+            lines.extend(' · '.join(labels[i:i+3]) for i in range(0,len(labels),3))
+    elif not ids:lines.append('تغییری ثبت نشد.')
+    if notice:lines.append(notice)
+    choices=[]
+    if len(ids)==1:choices.append(button(batch,'detailp','بررسی پیشنهاد قیمت',item=ids[0]))
+    elif ids:choices.append(button(batch,'pending',f'بررسی {money(len(ids))} پیشنهاد'))
+    if len(events)==1:choices.append(button(batch,'event','جزئیات تغییر',item=events[0].pk))
+    elif events:choices.append(button(batch,'events','جزئیات تغییرات'))
+    more=[web(batch)]
+    if batch.items.exists():more.insert(0,button(batch,'items','محصولات گزارش'))
+    return packet(lines,([choices] if choices else [])+[more])
 
 
 def index(batch,number,pending,notice=''):
@@ -145,18 +163,16 @@ def index(batch,number,pending,notice=''):
     lines=['<b>پیشنهادهای منتظر تأیید</b>' if pending else '<b>همهٔ محصولات گزارش</b>',
            f'گزارش {fa_number(batch.pk)} · صفحهٔ {fa_number(page.number)} از {fa_number(page.paginator.num_pages)}']
     if notice:lines+=['',notice]
-    keys=[];choices=[]
+    keys=[]
     if page.paginator.count:
-        lines+=['','برای دیدن قیمت‌ها، شمارهٔ محصول را بزنید.']
-        for n,i in enumerate(page,page.start_index()):
-            lines.append(f'{fa_number(n)}. {name(i,64)}')
-            choices.append(button(batch,detail,fa_number(n),page=page.number,item=i.pk))
-        keys.append(choices)
+        for i in page:
+            keys.append([button(batch,detail,unescape(name(i,52)),page=page.number,item=i.pk)])
     else:lines+=['','موردی برای نمایش نمانده است.']
     nav=[]
     if page.has_previous():nav.append(button(batch,view,'صفحهٔ قبل',page=page.number-1))
     if page.has_next():nav.append(button(batch,view,'صفحهٔ بعد',page=page.number+1))
     if nav:keys.append(nav)
+    if pending and page.paginator.count>1:keys.append([button(batch,'ask','تأیید همهٔ پیشنهادها…')])
     keys.append([button(batch,'home','خلاصهٔ گزارش')])
     return packet(lines,keys)
 
