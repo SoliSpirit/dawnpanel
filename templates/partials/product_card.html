@@ -9,8 +9,8 @@
     </picture>
   </a>
   <div class="card-top"><span class="chip {{ product.platform }}">{{ product.get_platform_display }}</span><span class="product-mark {{ product.platform }}" aria-hidden="true">{% platform_icon product.platform %}</span></div>
-  <h3><a href="{{ product.get_absolute_url }}">{{ product.name }}</a></h3>
+  <h3><a href="{{ product.get_absolute_url }}">{{ product.name|customer_text }}</a></h3>
   {% card_price product as display_price %}
   <div class="store-price">{% if display_price %}<strong>{{ display_price }}</strong><span>تومان <small>/ {{ product.price_per }} {% if product.platform == 'ai' %}اشتراک{% else %}عدد{% endif %}</small></span>{% else %}<span>استعلام قیمت از پشتیبانی</span>{% endif %}</div>
-  <div class="card-bottom"><span>حداقل <b>{{ product.min_order }}</b> {% if product.platform == 'ai' %}اشتراک{% else %}عدد{% endif %}</span><a class="store-buy" href="{{ product.get_absolute_url }}" aria-label="مشاهده و سفارش {{ product.name }}">مشاهده و سفارش <span aria-hidden="true">↗</span></a></div>
+  <div class="card-bottom"><span>حداقل <b>{{ product.min_order }}</b> {% if product.platform == 'ai' %}اشتراک{% else %}عدد{% endif %}</span><a class="store-buy" href="{{ product.get_absolute_url }}" aria-label="مشاهده و سفارش {{ product.name|customer_text }}">مشاهده و سفارش <span aria-hidden="true">↗</span></a></div>
 </article>

@@ -4,6 +4,7 @@ from django.utils.safestring import mark_safe
 from django.templatetags.static import static
 from django.utils.encoding import iri_to_uri
 from portal.catalog_pages import section_url
+from portal.customer_copy import customer_text
 from portal.journal_seo import post_seo
 from .storefront import post_image,post_image_alt
 from .ui import fa_number
@@ -46,9 +47,9 @@ def structured_data(context):
               'description':context['description'],'url':page_seo(context)['canonical'],'inLanguage':'fa-IR'}
     if post:
         meta=post_seo(post)
-        data={'@context':'https://schema.org','@type':'BlogPosting','headline':post.title,'description':meta['description'],'datePublished':post.publication_time.isoformat(),'dateModified':post.updated_at.isoformat(),'url':meta['url'],'inLanguage':'fa-IR','author':{'@type':'Organization','name':'تحریریه دان پنل','url':base+'/about/'},'publisher':{'@type':'Organization','name':'دان پنل','url':base}}
+        data={'@context':'https://schema.org','@type':'BlogPosting','headline':customer_text(post.title),'description':meta['description'],'datePublished':post.publication_time.isoformat(),'dateModified':post.updated_at.isoformat(),'url':meta['url'],'inLanguage':'fa-IR','author':{'@type':'Organization','name':'تحریریه دان پنل','url':base+'/about/'},'publisher':{'@type':'Organization','name':'دان پنل','url':base}}
         if meta['terms']:data['keywords']=meta['terms']
-        if meta['title']!=post.title:data['alternativeHeadline']=meta['title']
+        if meta['title']!=data['headline']:data['alternativeHeadline']=meta['title']
     if post:
         data['image']=base+post_image(post)
         data['mainEntityOfPage']={'@type':'WebPage','@id':meta['url']}
@@ -62,7 +63,7 @@ def structured_data(context):
         if context.get('family'):trail.append((context['family'].label,section_url(context['family'].section)))
         trail.append((context['plan_page']['heading'],product.get_absolute_url()))
     elif context.get('landing'):trail=[('خانه','/'),('فروشگاه','/services/'),(context['catalog_heading'],section_url(context['landing']))]
-    elif post:trail=[('خانه','/'),('مجله دان‌پنل','/blog/'),(post.title,post.get_absolute_url())]
+    elif post:trail=[('خانه','/'),('مجله دان‌پنل','/blog/'),(data['headline'],post.get_absolute_url())]
     if trail:
         breadcrumb={'@context':'https://schema.org','@type':'BreadcrumbList','itemListElement':[{'@type':'ListItem','position':i,'name':name,'item':base+url} for i,(name,url) in enumerate(trail,1)]}
         result+='<script type="application/ld+json">'+json.dumps(breadcrumb,ensure_ascii=False).replace('<','\\u003c').replace('>','\\u003e').replace('&','\\u0026')+'</script>'

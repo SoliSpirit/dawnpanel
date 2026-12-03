@@ -1,6 +1,6 @@
-{% extends 'base.html' %}{% load storefront article %}{% block og_type %}article{% endblock %}
+{% extends 'base.html' %}{% load storefront article ui %}{% block og_type %}article{% endblock %}
 {% block content %}<article class="wrap section article">
-<a class="eyebrow" href="/blog/">مجله دان پنل / راهنما</a><h1>{{ post.title }}</h1><p class="article-lead">{{ post.summary }}</p>
+<a class="eyebrow" href="/blog/">مجله دان پنل / راهنما</a><h1>{{ post.title|customer_text }}</h1><p class="article-lead">{{ post.summary|customer_text }}</p>
 <div class="muted tiny">انتشار: <time datetime="{{ post.publication_time|date:'c' }}">{{ post.publication_time|date:'Y/m/d' }}</time> · به‌روزرسانی: <time datetime="{{ post.updated_at|date:'c' }}">{{ post.updated_at|date:'Y/m/d' }}</time></div>
 {% post_image post 'dark' as post_dark %}{% post_image post as post_light %}{% post_image_alt post as cover_alt %}
 <picture class="theme-picture"><source data-theme-light srcset="{{ post_light }}" media="not all"><img class="article-image" src="{{ post_dark }}" alt="{{ cover_alt }}" width="900" height="600" decoding="async"></picture>

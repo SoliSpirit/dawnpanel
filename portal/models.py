@@ -92,7 +92,8 @@ class Product(models.Model):
     def get_absolute_url(self):
         from django.urls import reverse
         from django.utils.text import slugify
-        return reverse('product_named',kwargs={'pk':self.pk,'slug':slugify(self.name,allow_unicode=True)[:90].strip('-') or 'product'})
+        from .customer_copy import customer_text
+        return reverse('product_named',kwargs={'pk':self.pk,'slug':slugify(customer_text(self.name),allow_unicode=True)[:90].strip('-') or 'product'})
 class Order(models.Model):
     tracking_code=models.CharField(max_length=20)
     user=models.ForeignKey(LegacyUser,on_delete=models.DO_NOTHING,db_column='user_id')

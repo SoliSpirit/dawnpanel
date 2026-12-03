@@ -1,6 +1,7 @@
 from django import forms
 
 from .journal_seo import phrases,SEPARATORS
+from .customer_copy import customer_text
 from .models import Post
 
 
@@ -24,6 +25,12 @@ class PostForm(forms.ModelForm):
             'seo_canonical':'معمولاً خالی بگذارید تا نشانی همین مقاله استفاده شود. فقط برای نسخهٔ تکراری، نشانی کامل نسخهٔ اصلی را وارد کنید.',
             'seo_noindex':'مقالهٔ منتشرشده همچنان برای خواننده باز می‌شود؛ از نقشهٔ سایت کنار می‌رود و از موتور جست‌وجو خواسته می‌شود آن را نمایه نکند.',
         }
+
+    def clean_slug(self):
+        slug=self.cleaned_data['slug']
+        if slug!=customer_text(slug):
+            raise forms.ValidationError('برای نشانی مقاله، عبارتی دربارهٔ موضوع آن و بدون نام تأمین‌کننده یا مرجع نرخ بنویسید.')
+        return slug
 
     def clean_focus_keyword(self):
         text=self.cleaned_data['focus_keyword']

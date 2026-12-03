@@ -2,6 +2,7 @@
 import re
 
 from .service_art import SERVICE_TITLES
+from .customer_copy import customer_text
 
 
 # Match the reference import's header AND its numbered, pipe-delimited price row.
@@ -53,7 +54,7 @@ def product_copy(product):
             row=re.sub(rf'\s*\({_NUMBER}\s+تومان\)', '', terms[2]).replace('|','·')
         text=(row+'\n'+rest).strip()
     if text:
-        return _SUPPLIER_CHECKOUT.sub('ثبت و پیگیری در دان‌پنل\nپس از ثبت سفارش، وضعیت آن را از بخش «سفارش‌های من» در همین سایت پیگیری کنید.',text)
+        return customer_text(_SUPPLIER_CHECKOUT.sub('ثبت و پیگیری در دان‌پنل\nپس از ثبت سفارش، وضعیت آن را از بخش «سفارش‌های من» در همین سایت پیگیری کنید.',text))
     if product.need_link and (guide:=destination_guide(product)):
         return guide[1]
     return 'برای اطلاع از شرایط تحویل این محصول، پیش از ثبت سفارش با پشتیبانی دان‌پنل هماهنگ کنید.'

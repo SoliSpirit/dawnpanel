@@ -11,6 +11,7 @@ from django.db.models import BooleanField, Case, Value, When
 from .publication import published_products
 from .services import BusinessError, price_for, web_stock_hold
 from .storefront_copy import product_copy
+from .customer_copy import customer_text
 from .messenger_kinds import KINDS,KIND_ORDER,order_kind
 
 
@@ -154,7 +155,7 @@ def families():
             if not name:
                 suffix = ' - ' + label
                 name = p.name[:-len(suffix)] if label and p.name.endswith(suffix) else p.name
-            groups[key] = Family(name, link.family_summary if imported else '',
+            groups[key] = Family(customer_text(name), customer_text(link.family_summary) if imported else '',
                                  section_for(p,link), [], imported)
         groups[key].plans.append(p)
     # Original merchant plans remain purchasable. Only recognized AI brands with

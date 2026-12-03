@@ -1,0 +1,11 @@
+{% load ui %}
+<span class="family-art-link">{% include 'partials/family_cover.html' %}</span>
+<span class="family-copy">
+  <span class="family-category">{{ family.label }}{% if family.service_label %} · {{ family.service_label }}{% endif %}</span>
+  <strong class="family-title">{{ family.name }}</strong>
+  <span class="family-card-bottom">
+    <span>{% if family.sold_out %}<b>ناموجود</b>{% elif family.minimum != None %}{% if family.plans|length > 1 %}<small>از</small> {% endif %}<b>{{ family.minimum|number }}</b> <small>تومان{% if not family.subscription %} / {{ family.first.min_order|number }} عدد{% endif %}</small>{% else %}استعلام قیمت{% endif %}</span>
+    {% if direct_buy %}<span class="card-buy-action">{% icon 'bag' %} خرید</span>
+    {% else %}<span class="fold-action"><span class="when-folded">{% if family.plans|length > 1 %}{{ family.plans|length }} پلن{% else %}جزئیات{% endif %}</span><span class="when-open">بستن</span><i class="fold-chevron" aria-hidden="true"></i></span>{% endif %}
+  </span>
+</span>

@@ -98,7 +98,6 @@ def bot_currency_record(row):
     """Normalize one legacy connector result, without using ORM on the bot event loop."""
     from datetime import timezone
     from types import SimpleNamespace
-    from portal.exchange_rates import source_link
     at=row.get('observed_at')
     if at is not None and at.tzinfo is None:
         at=at.replace(tzinfo=timezone.utc)  # Django's MySQL DATETIME in UTC
@@ -113,7 +112,6 @@ def bot_currency_record(row):
         observed_at=at,candidate_key=row.get('candidate_key',''),candidate_at=candidate,published_at=published) if row.get('fx_source') else None
     row['observed_at']=at
     row['fx_source']=policy.source if policy else 'manual'
-    row['source_url']=source_link(row['fx_source'],row['code'])
     row['manual_rate']=row['rate']
     try:
         rates=resolve(row['code'],row['type'],row['manual_rate'],policy)

@@ -1208,8 +1208,57 @@ class SecurityAndCommerceTests(TransactionTestCase):
         copy=storefront_description(p)
         self.assertIn('شرایط اختصاصی یک‌ساله',copy);self.assertIn('یادداشت آخر فروشگاه',copy)
         self.assertNotIn('تیم پریم استور',copy)
-        p.description='هزینهٔ ارسال جداگانه 16,450 تومان است. تأمین‌کننده: پریم استور.'
-        self.assertEqual(storefront_description(p),p.description)
+        raw='هزینهٔ ارسال جداگانه 16,450 تومان است. تأمین‌کننده: پریم استور.'
+        p.description=raw;p.save(update_fields=['description'])
+        self.assertEqual(storefront_description(p),'هزینهٔ ارسال جداگانه 16,450 تومان است. تأمین‌کننده: فروشگاه همکار.')
+        self.assertEqual(Product.objects.get(pk=p.pk).description,raw)
+
+    def test_customer_catalogue_order_and_wallet_keep_operational_names_off_display(self):
+        from urllib.parse import unquote
+        p=self.product
+        p.name='Spotify · PremStore';p.platform='ai';p.target_prompt='شناسه <نمونه> · نوبی‌تکس'
+        p.seo_description='اشتراک از پریم استور';p.description='یک ماه · نرخ‌آرا'
+        p.save()
+        self.category.name='موسیقی · دناپنل';self.category.save()
+        ProductVisual.objects.create(product_id=p.pk,plan_name='Premium · پریم‌استور',alt_text='Spotify · Nobitex')
+        url=p.get_absolute_url();public=Client()
+        def clean(response):
+            self.assertEqual(response.status_code,200)
+            text=unquote(response.content.decode()).casefold()
+            for name in ('premstore','نوبی‌تکس','نرخ‌آرا','پریم استور','دناپنل','پریم‌استور','nobitex','zarinpal.com'):
+                self.assertNotIn(name,text)
+        for page in [public.get('/services/'),public.get(url),self.client.get(url),public.get('/sitemap.xml')]:clean(page)
+        self.assertContains(self.client.get(url),'شناسه &lt;نمونه&gt;')
+        self.assertContains(public.get('/services/'),f'href="{url}#purchase"')
+        self.assertNotIn('checkout',self.client.session)
+        self.assertFalse(Order.objects.exists());self.assertFalse(Ledger.objects.exists())
+
+        review=self.client.post(url,{'quantity':10,'target':'my-account'})
+        clean(review);self.assertContains(review,'Spotify');self.assertIn('no-store',review['Cache-Control'])
+        self.client.post('/account/checkout/',{'key':self.client.session['checkout']['key']})
+        order=Order.objects.get();self.assertEqual((order.product_name,order.total_price),(p.name,100))
+        Ledger.objects.filter(user=self.wallet).update(description='پرداخت · https://payment.zarinpal.com/pg/123 <OK>')
+        for path in ('/account/','/account/orders/',f'/account/orders/{order.pk}/'):clean(self.client.get(path))
+        self.assertContains(self.client.get('/account/'),'درگاه پرداخت &lt;OK&gt;')
+        # A destination and delivered credentials are data, never sales copy.
+        Order.objects.filter(pk=order.pk).update(target_link='@nobitex_example',completion_message='key-PremStore-123')
+        detail=self.client.get(f'/account/orders/{order.pk}/')
+        self.assertContains(detail,'@nobitex_example');self.assertContains(detail,'key-PremStore-123')
+
+    def test_article_suppresses_source_links_and_metadata_but_preserves_product_guides(self):
+        source='https://apiv2.nobitex.ir/v3/orderbook/USDTIRT'
+        guide='https://www.spotify.com/account/'
+        p=Post.objects.create(title='راهنمای Spotify · پریم استور',slug='plan-example',summary='معرفی · نوبیتکس',
+            body=f'## راهنمای دنا پنل\n\n[نرخ <نمونه>]({source}) و [حساب Spotify]({guide}) · **نرخ‌آرا**',
+            seo_title='انتخاب · DenaPanel',seo_keywords='تتر، نوبیتکس',cover_alt='جلد · PremStore',
+            seo_canonical=source,published=True,author=self.user)
+        page=self.client.get(p.get_absolute_url())
+        self.assertContains(page,'نرخ &lt;نمونه&gt;');self.assertContains(page,f'href="{guide}"')
+        self.assertContains(page,f'<link rel="canonical" href="https://dawnpanel.ir{p.get_absolute_url()}">')
+        for path in [p.get_absolute_url(),'/','/blog/']:
+            text=self.client.get(path).content.decode().casefold()
+            for term in ('پریم استور','نوبیتکس','nobitex','دنا پنل','نرخ‌آرا','denapanel','premstore'):self.assertNotIn(term,text)
+        self.assertEqual(Post.objects.get(pk=p.pk).seo_canonical,source)
 
     def test_delivery_field_and_empty_description_use_the_selected_service(self):
         from .service_art import SERVICE_TITLES

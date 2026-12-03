@@ -3,7 +3,9 @@ from django.utils.safestring import mark_safe
 from django.utils.html import format_html
 from django.templatetags.static import static
 from decimal import Decimal, InvalidOperation
+from portal.customer_copy import customer_text
 register=template.Library()
+register.filter(customer_text)
 @register.filter
 def number(value):
     try:return format(int(value),',')

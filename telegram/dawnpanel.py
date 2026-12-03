@@ -12,6 +12,7 @@ import random
 import secrets
 import asyncio
 import integration
+from portal.customer_copy import customer_text
 import re
 import json
 from pathlib import Path
@@ -506,16 +507,7 @@ def zarinpal_request_payment(amount, description, user_id, payment_tracking_code
                 "payment_url": f"{ZARINPAL_START_PAY}{authority}"
             }
         else:
-            error_msg = "خطا در اتصال به درگاه پرداخت"
-            if "errors" in result and len(result["errors"]) > 0:
-                errors = result["errors"]
-                if isinstance(errors, list):
-                    error_msg = f"خطای درگاه: {errors[0] if isinstance(errors[0], str) else errors[0].get('message', errors[0])}"
-
-            return {
-                "success": False,
-                "error": error_msg
-            }
+            return {"success": False, "error": "درخواست پرداخت پذیرفته نشد."}
     except json.JSONDecodeError as e:
         print(f"❌ خطا در پردازش JSON: {e}")
         return {"success": False, "error": "خطا در پردازش پاسخ درگاه"}
@@ -1795,7 +1787,7 @@ async def send_successful_order_report(context, order):
     try:
         user_data = get_user_data(order[2]) or {}
         buyer = mask_phone(user_data.get('phone_number'))
-        product_name = html.escape(str(order[4] or '-'))
+        product_name = html.escape(customer_text(order[4] or '-'))
         quantity = int(order[6] or 0)
         total = format_amount(order[8] or 0)
         now_text = jdatetime.datetime.now().strftime('%Y/%m/%d - %H:%M')
@@ -2010,6 +2002,9 @@ def get_transaction_status_fa(status):
     }
     return labels.get(str(status or "").lower(), "")
 
+def customer_ban_message(reason):
+    return f"⛔️ اکانت شما مسدود شد ❌\n\n📝 دلیل: {customer_text(reason or 'نقض قوانین')}\n\n🆔 {SUPPORT_USERNAME}"
+
 def format_transaction_text(t):
     amount = t[2] or 0
     emoji = "🟢" if amount > 0 else "🔴"
@@ -2017,7 +2012,7 @@ def format_transaction_text(t):
     text = f"{emoji} <b>{sign}{abs(amount):,} تومان</b>\n"
     text += f"📝 {get_transaction_type_fa(t[3])}\n"
     if t[4]:
-        text += f"💬 {t[4]}\n"
+        text += f"💬 {html.escape(customer_text(t[4]))}\n"
     status = get_transaction_status_fa(t[6] if len(t) > 6 else None)
     if status:
         text += f"📊 وضعیت: {status}\n"
@@ -2027,7 +2022,7 @@ def format_transaction_text(t):
 def format_order_text(o):
     status_map = {'pending':'⏳ در انتظار', 'confirmed':'🔄 تأیید شده', 'completed':'🎉 تکمیل شده', 'cancelled':'❌ لغو شده'}
     status = status_map.get(o[9], f"❓ {o[9]}")
-    product_name = html.escape(str(o[4] or '-'))
+    product_name = html.escape(customer_text(o[4] or '-'))
     return (f"{status} <b>{product_name}</b>\n"
             f"💰 مبلغ: <b>{format_amount(o[8])} تومان</b>\n"
             f"📅 تاریخ: {format_datetime_fa(o[11])}\n")
@@ -2163,11 +2158,18 @@ def get_star_rate_toman():
 def get_all_currencies():
     return _active_currency_rows()
 
-def currency_quote_line(c):
-    label=html.escape(str(c.get('name') or c['code']))
+def currency_quote_line(c,*,customer):
+    # A merchant's internal currency label can include its price source.
+    code=c['code']
+    if customer:
+        name={'USDT':'تتر','BTC':'بیت‌کوین','ETH':'اتریوم','TON':'تون‌کوین'}.get(code,code)
+    else:
+        name=c.get('name') or code
+    label=html.escape(str(name))
     if not c.get('rate') or not c.get('buy_rate'):
         return f'• <b>{label}</b>: نرخ معتبر در دسترس نیست.'
-    return (f"• <b>{label}</b> ({html.escape(c['code'])})\n"
+    suffix=f' ({html.escape(code)})' if not customer or name!=code else ''
+    return (f"• <b>{label}</b>{suffix}\n"
             f"خرید از شما: {format_amount(c['buy_rate'])} · فروش به شما: {format_amount(c['rate'])} تومان")
 
 def get_gift_code(code):
@@ -2936,7 +2938,7 @@ def get_categories_inline_keyboard():
     row = []
     for cat in categories:
         emoji = cat[2] if cat[2] else "📦"
-        row.append(InlineKeyboardButton(f"{emoji} {cat[1]}", callback_data=f"cat_{cat[0]}"))
+        row.append(InlineKeyboardButton(f"{emoji} {customer_text(cat[1])}", callback_data=f"cat_{cat[0]}"))
         if len(row) == 2: keyboard.append(row); row = []
     if row: keyboard.append(row)
     keyboard.append([InlineKeyboardButton("🔙 بستن لیست", callback_data="close_list")])
@@ -2946,7 +2948,7 @@ def get_products_inline_keyboard(category_id):
     products = get_category_products(category_id)
     keyboard = []
     for product in products:
-        name = str(product[2] or "محصول")
+        name = customer_text(product[2] or "محصول")
         short_name = name[:40] + "..." if len(name) > 40 else name
         keyboard.append([InlineKeyboardButton(f"💰 {short_name}", callback_data=f"prod_{product[0]}")])
     if not products:
@@ -4131,7 +4133,7 @@ async def cancel_operation(update: Update, context: ContextTypes.DEFAULT_TYPE):
             currencies = get_all_currencies() or []
             lines = ["💱 <b>مدیریت ارزها</b>", ""]
             for c in currencies:
-                lines.append(currency_quote_line(c))
+                lines.append(currency_quote_line(c,customer=False))
             try:
                 await context.bot.edit_message_text(
                     chat_id=chat_id, message_id=message_id,
@@ -4380,7 +4382,7 @@ async def check_membership_callback(update: Update, context: ContextTypes.DEFAUL
             banned_users_notified.add(user.id)
             await query.answer("⛔️ حساب شما مسدود شده است!", show_alert=True)
             await query.message.delete()
-            await context.bot.send_message(chat_id=user.id, text=f"⛔️ اکانت شما مسدود شد ❌\n\n📝 دلیل: {ban_reason or 'نقض قوانین'}\n\n🆔 {SUPPORT_USERNAME}")
+            await context.bot.send_message(chat_id=user.id, text=customer_ban_message(ban_reason))
         else:
             await query.answer("⛔️ حساب شما مسدود است.", show_alert=True)
         return
@@ -4423,7 +4425,7 @@ async def show_account_info(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if is_banned:
         if user.id not in banned_users_notified:
             banned_users_notified.add(user.id)
-            await update.message.reply_text(f"⛔️ اکانت شما مسدود شد ❌\n\n📝 دلیل: {ban_reason or 'نقض قوانین'}\n\n🆔 {SUPPORT_USERNAME}")
+            await update.message.reply_text(customer_ban_message(ban_reason))
         return
 
     get_or_create_user(user.id, user.full_name, user.username)
@@ -4551,7 +4553,7 @@ async def handle_all_inline_callbacks(update: Update, context: ContextTypes.DEFA
         products = get_category_products(category_id)
         if not products:
             logger.warning("User category selected but no active products found: category_id=%s", category_id)
-        await query.edit_message_text(f"{cat_emoji} {html.escape(str(cat_name))}\n\n👈 لطفا محصول مورد نظر خود را انتخاب کنید.", reply_markup=get_products_inline_keyboard(category_id), parse_mode="HTML")
+        await query.edit_message_text(f"{cat_emoji} {html.escape(customer_text(cat_name))}\n\n👈 لطفا محصول مورد نظر خود را انتخاب کنید.", reply_markup=get_products_inline_keyboard(category_id), parse_mode="HTML")
         return
 
     if data.startswith("prod_"):
@@ -4561,16 +4563,17 @@ async def handle_all_inline_callbacks(update: Update, context: ContextTypes.DEFA
         if product:
             pricing = await order_pricing(update, product_id)
             if pricing is None: return
-            description = product[3] or ""
+            description = customer_text(product[3])
             category_id = product[1]
 
+            name=customer_text(product[2])
             context.user_data.update(product_id=product[0],product_name=product[2])
 
             categories = get_all_categories()
             cat_name = next((cat[1] for cat in categories if cat[0] == category_id), "")
 
-            message = f"✅ سرویس: {html.escape(str(product[2]))}\n"
-            if cat_name: message += f"📱 دسته: {html.escape(str(cat_name))}\n"
+            message = f"✅ سرویس: {html.escape(name)}\n"
+            if cat_name: message += f"📱 دسته: {html.escape(customer_text(cat_name))}\n"
             if description: message += f"ــ ـ ــ  ــ ــ ـ ــ ـ\n📝 {html.escape(str(description))}\nــ ـ ــ  ــ ــ ـ ــ ـ\n"
             message += f"{format_product_price(pricing)}\n"
             if pricing.min_order: message += f"⬇️ حداقل: {pricing.min_order:,} عدد\n"
@@ -4587,7 +4590,7 @@ async def handle_all_inline_callbacks(update: Update, context: ContextTypes.DEFA
             else:
                 message += "\n⚠️ موجودی کافی نیست.\n"
                 keyboard = get_product_no_balance_keyboard(category_id)
-            await show_product_photo(query, product_id, product[2], message, keyboard)
+            await show_product_photo(query, product_id, name, message, keyboard)
         return
 
     if data.startswith("sr_"):
@@ -4690,7 +4693,7 @@ async def user_transaction_detail_callback(update: Update, context: ContextTypes
         "💸 <b>جزئیات تراکنش</b>\n\n"
         f"💰 مبلغ: <b>{sign}{abs(amount):,} تومان</b>\n"
         f"📝 نوع: {get_transaction_type_fa(transaction[3])}\n"
-        f"💬 توضیحات: {transaction[4] or '—'}\n"
+        f"💬 توضیحات: {html.escape(customer_text(transaction[4] or '—'))}\n"
         f"📊 وضعیت: {status}\n"
         f"🔢 کد پیگیری: <code>{tracking}</code>\n"
         f"📅 تاریخ: {format_datetime_fa(transaction[7] if len(transaction) > 7 else None)}"
@@ -4711,7 +4714,7 @@ async def user_order_detail_callback(update: Update, context: ContextTypes.DEFAU
         return
     status_map = {'pending':'⏳ در انتظار', 'confirmed':'🔄 تأیید شده', 'completed':'🎉 تکمیل شده', 'cancelled':'❌ لغو شده'}
     status = status_map.get(order[9], f"❓ {order[9]}")
-    product_name = html.escape(str(order[4] or '-'))
+    product_name = html.escape(customer_text(order[4] or '-'))
     message = (
         f"🛒 <b>جزئیات سفارش</b>\n\n"
         f"📦 محصول: <b>{product_name}</b>\n"
@@ -4792,7 +4795,7 @@ async def prompt_product_order(update,context,product_id):
     user_balance = user_data['balance'] if user_data else 0
     affordable = pricing.affordable(user_balance)
 
-    message = f"{html.escape(product[3])}\n\n" if product[3] else ""
+    message = f"{html.escape(customer_text(product[3]))}\n\n" if product[3] else ""
     message += f"{format_product_price(pricing)}\n"
     if pricing.min_order: message += f"⬇️ حداقل: {pricing.min_order:,}\n"
     if pricing.max_order: message += f"⬆️ حداکثر: {pricing.max_order:,}\n"
@@ -5059,17 +5062,15 @@ async def handle_inline_order_quantity(update: Update, context: ContextTypes.DEF
 
     input_cfg = get_product_input_config(product)
     if input_cfg['type'] != 'none':
-        # متن دلخواه باید دقیقاً با همان فاصله‌ها و خط‌های جدیدی که پشتیبانی ثبت کرده ارسال شود.
+        prompt=customer_text(input_cfg['prompt'])
         if input_cfg['type'] == 'username':
             username_keyboard = InlineKeyboardMarkup([
                 [InlineKeyboardButton("👤 یوزرنیم خودم", callback_data="order_username_self")],
                 [InlineKeyboardButton("❌ لغو سفارش", callback_data="cancel_order_input")]
             ])
-            await update.message.reply_text(input_cfg['prompt'], reply_markup=username_keyboard, parse_mode="HTML")
-        elif input_cfg['type'] == 'custom':
-            await update.message.reply_text(input_cfg['prompt'], reply_markup=get_back_keyboard())
+            await update.message.reply_text(prompt, reply_markup=username_keyboard)
         else:
-            await update.message.reply_text(input_cfg['prompt'], reply_markup=get_back_keyboard(), parse_mode="HTML")
+            await update.message.reply_text(prompt, reply_markup=get_back_keyboard())
         context.user_data['waiting_for_link'] = True
         return
 
@@ -5150,7 +5151,7 @@ async def finalize_order(update: Update, context: ContextTypes.DEFAULT_TYPE, tar
         'pending_order_product_name': product_name,
     })
 
-    safe_product_name = html.escape(str(product_name or '-'))
+    safe_product_name = html.escape(customer_text(product_name or '-'))
     safe_target = html.escape(str(target_link or '-'))
     review = (
         "✅ <b>اطلاعات زیر را بررسی کرده و درصورت صحیح بودن تایید کنید.</b>\n\n"
@@ -5221,7 +5222,7 @@ async def user_confirm_order_callback(update: Update, context: ContextTypes.DEFA
         order_row = get_order(order_id)
         created_at = order_row[11] if order_row and len(order_row) > 11 else None
         created_text = format_datetime_fa(created_at) if created_at else get_jalali_datetime()
-        safe_product_name = html.escape(str(product_name or '-'))
+        safe_product_name = html.escape(customer_text(product_name or '-'))
         safe_target = html.escape(str(target_link or '-'))
         user_message = (
             "✅ <b>سفارش شما با موفقیت ثبت شد !</b>\n\n"
@@ -5278,7 +5279,7 @@ async def reorder_order_callback(update: Update, context: ContextTypes.DEFAULT_T
     context.user_data.update(product_id=product[0],product_name=product[2])
     user_data = get_user_data(user_id)
     balance = user_data['balance'] if user_data else 0
-    prompt = f"🔁 <b>سفارش مجدد</b>\n\n📦 <b>{html.escape(str(product[2]))}</b>\n"
+    prompt = f"🔁 <b>سفارش مجدد</b>\n\n📦 <b>{html.escape(customer_text(product[2]))}</b>\n"
     prompt += f"{format_product_price(pricing)}\n"
     if pricing.min_order: prompt += f"⬇️ حداقل: <b>{pricing.min_order:,}</b>\n"
     if pricing.max_order: prompt += f"⬆️ حداکثر: <b>{pricing.max_order:,}</b>\n"
@@ -5702,7 +5703,7 @@ def create_charge_handler():
             is_active, reason = get_payment_method_status('online')
             if not is_active:
                 await update.message.reply_text(
-                    f"⛔️ این روش پرداخت غیرفعال است.\n📝 {reason}", 
+                    f"⛔️ این روش پرداخت غیرفعال است.\n📝 {customer_text(reason)}",
                     reply_markup=get_payment_methods_keyboard()
                 )
                 return SELECT_PAYMENT_METHOD
@@ -5719,7 +5720,7 @@ def create_charge_handler():
             is_active, reason = get_payment_method_status('stars')
             if not is_active:
                 await update.message.reply_text(
-                    f"⛔️ این روش پرداخت غیرفعال است.\n📝 {reason}", 
+                    f"⛔️ این روش پرداخت غیرفعال است.\n📝 {customer_text(reason)}",
                     reply_markup=get_payment_methods_keyboard()
                 )
                 return SELECT_PAYMENT_METHOD
@@ -5755,7 +5756,7 @@ def create_charge_handler():
             is_active, reason = get_payment_method_status('card')
             if not is_active:
                 await update.message.reply_text(
-                    f"⛔️ این روش پرداخت غیرفعال است.\n📝 {reason}", 
+                    f"⛔️ این روش پرداخت غیرفعال است.\n📝 {customer_text(reason)}",
                     reply_markup=get_payment_methods_keyboard()
                 )
                 return SELECT_PAYMENT_METHOD
@@ -5772,7 +5773,7 @@ def create_charge_handler():
             is_active, reason = get_payment_method_status('crypto')
             if not is_active:
                 await update.message.reply_text(
-                    f"⛔️ این روش پرداخت غیرفعال است.\n📝 {reason}", 
+                    f"⛔️ این روش پرداخت غیرفعال است.\n📝 {customer_text(reason)}",
                     reply_markup=get_payment_methods_keyboard()
                 )
                 return SELECT_PAYMENT_METHOD
@@ -5781,7 +5782,7 @@ def create_charge_handler():
             crypto_list = [c for c in currencies if c['type'] == 'crypto']
             message = "💰 <b>شارژ دستی با رمزارز</b>\n\nبرای شارژ، با شمارهٔ همین حساب وارد سایت شوید و تیکت ثبت کنید. شبکه، آدرس و مبلغ نهایی را در همان تیکت هماهنگ کنید. مبنا «خرید از شما» است.\n\n"
             for c in crypto_list:
-                message += currency_quote_line(c)+"\n"
+                message += currency_quote_line(c,customer=True)+"\n"
             await update.message.reply_text(message.rstrip(), reply_markup=InlineKeyboardMarkup([[
                 InlineKeyboardButton("ثبت تیکت شارژ رمزارزی",url="https://dawnpanel.ir/account/charge/crypto/")]]), parse_mode="HTML")
             return ConversationHandler.END
@@ -6737,7 +6738,7 @@ def create_admin_handler():
             await context.bot.send_message(
                 uid, 
                 f"❌ پرداخت رد شد.\n\n"
-                f"✍️ دلیل: {reason}\n"
+                f"✍️ دلیل: {html.escape(customer_text(reason))}\n"
                 f"🛒 <code>{pt}</code>\n"
                 f"🆔 {SUPPORT_USERNAME}\n\n"
                 f"📞 در صورت مشکل با پشتیبانی تماس بگیرید.", 
@@ -7000,9 +7001,9 @@ async def handle_admin_order_cancel_reason(update: Update, context: ContextTypes
         user_text = (
             f"❌ <b>سفارش شما لغو شد.</b>\n\n"
             f"🆔 <b>#{order_id}</b>\n"
-            f"📦 {html.escape(str(order[4] or '-'))}\n"
+            f"📦 {html.escape(customer_text(order[4] or '-'))}\n"
             f"💰 مبلغ برگشتی: <b>{format_amount(amount)} تومان</b>\n\n"
-            f"📝 <b>دلیل لغو:</b>\n{html.escape(reason)}"
+            f"📝 <b>دلیل لغو:</b>\n{html.escape(customer_text(reason))}"
         )
         if int(order[2])>0:
             await context.bot.send_message(chat_id=order[2], text=user_text, parse_mode='HTML')
@@ -7593,7 +7594,7 @@ async def handle_admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE)
         currencies = get_all_currencies()
         lines = ["💱 <b>مدیریت ارزها</b>", ""]
         for c in currencies:
-            lines.append(currency_quote_line(c))
+            lines.append(currency_quote_line(c,customer=False))
         if not currencies:
             lines.append("هیچ ارزی ثبت نشده است.")
         await query.edit_message_text("\n".join(lines), reply_markup=get_admin_currencies_keyboard(), parse_mode="HTML")
@@ -7627,7 +7628,7 @@ async def handle_admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE)
         currencies = get_all_currencies() or []
         lines=["💱 <b>مدیریت ارزها</b>", ""]
         for c in currencies:
-            lines.append(currency_quote_line(c))
+            lines.append(currency_quote_line(c,customer=False))
         await query.edit_message_text("\n".join(lines), reply_markup=get_admin_currencies_keyboard(), parse_mode="HTML")
         await query.answer("↩️ عملیات لغو شد.")
         return
@@ -7656,7 +7657,7 @@ async def handle_admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE)
         currencies = get_all_currencies()
         lines=["💱 <b>مدیریت ارزها</b>", ""]
         for c in currencies:
-            lines.append(currency_quote_line(c))
+            lines.append(currency_quote_line(c,customer=False))
         await query.edit_message_text("\n".join(lines), reply_markup=get_admin_currencies_keyboard(), parse_mode="HTML")
         return
 
@@ -9960,7 +9961,7 @@ async def handle_admin_ban_reason(update: Update, context: ContextTypes.DEFAULT_
         try:
             await context.bot.send_message(
                 chat_id=user_id, 
-                text=f"⛔️ اکانت شما مسدود شد ❌\n\n📝 دلیل: {reason}\n\n🆔 {SUPPORT_USERNAME}"
+                text=customer_ban_message(reason)
             )
         except: pass
         try:
@@ -11306,9 +11307,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if is_banned:
         if update.effective_user.id not in banned_users_notified:
             banned_users_notified.add(update.effective_user.id)
-            await update.message.reply_text(
-                f"⛔️ اکانت شما مسدود شد ❌\n\n📝 دلیل: {ban_reason or 'نقض قوانین'}\n\n🆔 {SUPPORT_USERNAME}"
-            )
+            await update.message.reply_text(customer_ban_message(ban_reason))
         return
 
     # عملیات چندمرحله‌ای پنل ادمین که از CallbackQuery شروع شده‌اند.
@@ -11642,7 +11641,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 'cancelled': "❌ لغو شده"
             }
             status = status_map.get(order[9], order[9])
-            message = f"🔍 پیگیری\n\n🆔 #{order[0]}\n🔢 <code>{order[1]}</code>\n📦 {order[4]}\n🔢 {order[6]:,}\n💰 {order[8]:,} تومان\n📊 {status}"
+            message = f"🔍 پیگیری\n\n🆔 #{order[0]}\n🔢 <code>{order[1]}</code>\n📦 {html.escape(customer_text(order[4]))}\n🔢 {order[6]:,}\n💰 {order[8]:,} تومان\n📊 {status}"
         else:
             message = "❌ یافت نشد."
         await update.message.reply_text(message, reply_markup=get_main_menu(), parse_mode="HTML")
@@ -11858,9 +11857,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if is_banned:
         if user.id not in banned_users_notified:
             banned_users_notified.add(user.id)
-            await update.message.reply_text(
-                f"⛔️ اکانت شما مسدود شد ❌\n\n📝 دلیل: {ban_reason or 'نقض قوانین'}\n\n🆔 {SUPPORT_USERNAME}"
-            )
+            await update.message.reply_text(customer_ban_message(ban_reason))
         return
 
     if context.args:

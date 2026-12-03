@@ -3,6 +3,7 @@ from django.utils.html import escape
 from .models import Ticket
 from .pricing import MAX_QUANTITY
 from .storefront_copy import destination_guide
+from .customer_copy import customer_text
 
 PERSIAN_DIGITS = str.maketrans('۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩', '01234567890123456789')
 
@@ -41,7 +42,7 @@ class OrderForm(forms.Form):
             target.widget.attrs.update(dir='auto',placeholder=guide[0])
         if product.target_prompt and product.target_prompt.strip():
             # Django's default form renderer treats help_text as HTML.
-            target.help_text=escape(product.target_prompt.strip())
+            target.help_text=escape(customer_text(product.target_prompt.strip()))
         if not target.required:
             target.label+=' (اختیاری)'
         target.error_messages['required']='اطلاعات مقصد را وارد کنید.'

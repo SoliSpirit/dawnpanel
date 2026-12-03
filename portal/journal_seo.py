@@ -6,6 +6,7 @@ from urllib.parse import urlsplit,urlunsplit
 from django.core.exceptions import ValidationError
 from django.urls import NoReverseMatch
 from django.utils.encoding import iri_to_uri
+from .customer_copy import customer_text,partner_link
 
 ORIGIN='https://dawnpanel.ir'
 SEPARATORS=re.compile(r'[,،;؛\r\n]+')
@@ -46,9 +47,9 @@ def post_seo(post):
     # itself fails validation. Its read-only preview must still be renderable.
     try:local=ORIGIN+post.get_absolute_url() if post.slug else ORIGIN+'/blog/'
     except NoReverseMatch:local=ORIGIN+'/blog/'
-    try:canonical=canonical_absolute(post.seo_canonical) if post.seo_canonical else local
+    try:canonical=canonical_absolute(post.seo_canonical) if post.seo_canonical and not partner_link(post.seo_canonical) else local
     except ValidationError:canonical=local
-    terms=phrases(post.focus_keyword,post.seo_keywords)
-    return {'title':post.seo_title or post.title,'description':post.seo_description or post.summary,
+    terms=phrases(customer_text(post.focus_keyword),customer_text(post.seo_keywords))
+    return {'title':customer_text(post.seo_title or post.title),'description':customer_text(post.seo_description or post.summary),
             'url':local,'canonical':canonical,'self_canonical':canonical==local,
             'terms':terms,'keywords':', '.join(terms)}

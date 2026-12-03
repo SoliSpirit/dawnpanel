@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 
 from django.conf import settings
 from django.test import SimpleTestCase
+from .customer_copy import customer_text
 
 
 class BotProductPhotoTests(SimpleTestCase):
@@ -46,7 +47,7 @@ class BotInvoiceTests(SimpleTestCase):
         adapter=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='bot_currency_record')
         ns={'resolve':resolve,'RateError':RateError,'Decimal':Decimal,'InvalidOperation':InvalidOperation,'html':html,'format_amount':str}
         exec(compile(ast.Module(body=[adapter],type_ignores=[]),'<bot-currency>', 'exec'),ns)
-        row=ns['bot_currency_record']({'code':'USDT','type':'crypto','name':'تتر','rate':85000,'observed_at':timezone.now().replace(tzinfo=None),
+        row=ns['bot_currency_record']({'code':'USDT','type':'crypto','name':'تتر · نوبیتکس <FX>','rate':85000,'observed_at':timezone.now().replace(tzinfo=None),
             'fx_source':'nobitex','quote_key':'nobitex:USDT','market_bid':Decimal(280000),'market_ask':Decimal(280000),
             'candidate_key':'nobitex:USDT','candidate_at':timezone.now(),'published_at':timezone.now(),
             'sell_extra':5000,'buy_less':10000,'spread_mode':'fixed'})
@@ -54,7 +55,10 @@ class BotInvoiceTests(SimpleTestCase):
         tree=ast.parse((settings.BASE_DIR/'telegram/dawnpanel.py').read_text(encoding='utf-8'))
         funcs=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in ('currency_quote_line','get_star_rate_toman')]
         exec(compile(ast.Module(body=funcs,type_ignores=[]),'<bot-currency-presentation>','exec'),ns)
-        message=ns['currency_quote_line'](row)
+        self.assertNotIn('source_url',row)
+        self.assertIn('نوبیتکس &lt;FX&gt;',ns['currency_quote_line'](row,customer=False))
+        message=ns['currency_quote_line'](row,customer=True)
+        self.assertIn('<b>تتر</b> (USDT)',message);self.assertNotIn('نوبیتکس',message);self.assertNotIn('FX',message)
         self.assertIn('خرید از شما: 270000',message)
         self.assertIn('فروش به شما: 285000',message)
         manual={'code':'STAR','type':'telegram','rate':3000,'fx_source':'manual','quote_key':'','market_bid':None,
@@ -70,7 +74,7 @@ class BotInvoiceTests(SimpleTestCase):
         tree=ast.parse((Path(settings.BASE_DIR)/'telegram/dawnpanel.py').read_text(encoding='utf-8'))
         handler=next(n for n in tree.body if isinstance(n,ast.AsyncFunctionDef) and n.name=='finalize_order')
         for arg in handler.args.args: arg.annotation=None
-        namespace={'html':html,'is_user_banned':lambda _: (False,None),'get_product':lambda _: (15,1,'Product'),
+        namespace={'html':html,'customer_text':customer_text,'is_user_banned':lambda _: (False,None),'get_product':lambda _: (15,1,'Product <A> · پریم استور'),
                    'order_pricing':AsyncMock(return_value=Pricing(1183,100,10,1000,950)),
                    'get_user_data':lambda _: {'balance':1000},'format_amount':str,
                    'InlineKeyboardMarkup':lambda rows: rows,'InlineKeyboardButton':lambda *a,**kw: kw}
@@ -79,6 +83,7 @@ class BotInvoiceTests(SimpleTestCase):
         context=SimpleNamespace(user_data={'product_id':15,'order_quantity':11})
         asyncio.run(namespace['finalize_order'](update,context,'test'))
         review=update.effective_message.reply_text.await_args.args[0]
+        self.assertIn('Product &lt;A&gt;',review);self.assertNotIn('پریم استور',review)
         for line in ('مبلغ پیش از مالیات: 131 تومان','مالیات (9.5٪): 13 تومان','144 تومان'):
             self.assertIn(line,review)
         self.assertEqual(context.user_data['pending_order_breakdown'],{'subtotal':131,'tax_bps':950})
@@ -177,7 +182,7 @@ class PurchaseReportTests(SimpleTestCase):
         funcs=[n for n in tree.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and n.name in names]
         for fn in funcs:
             for arg in fn.args.args:arg.annotation=None
-        ns={'asyncio':asyncio,'re':re,'html':html,'BOT_USERNAME':'@ReportTestBot','logger':Mock(),**namespace}
+        ns={'asyncio':asyncio,'re':re,'html':html,'customer_text':customer_text,'BOT_USERNAME':'@ReportTestBot','logger':Mock(),**namespace}
         exec(compile(ast.Module(body=funcs,type_ignores=[]),'<bot-report>','exec'),ns)
         return ns
 
@@ -208,7 +213,7 @@ class PurchaseReportTests(SimpleTestCase):
         from unittest.mock import Mock
         import jdatetime
         ns=self.handlers({'confirm_order_callback','send_successful_order_report','report_order_link','mask_phone'},
-            ADMIN_IDS=[71],get_order=lambda pk:(pk,'invoice-test',11,6,'plan <A>','private target',3,700,2100,'pending'),
+            ADMIN_IDS=[71],get_order=lambda pk:(pk,'invoice-test',11,6,'plan <A> · DenaPanel','private target',3,700,2100,'pending'),
             integration=SimpleNamespace(transition=Mock(return_value='telegram')),REPORT_CHANNEL_ID=-100007,
             get_user_data=lambda uid:{'phone_number':'09120000003'},format_amount=lambda n:format(n,','),
             get_jalali_datetime=lambda:'1405/09/09 - 10:00',jdatetime=jdatetime,
@@ -221,6 +226,7 @@ class PurchaseReportTests(SimpleTestCase):
         self.assertEqual(send.await_count,2);payload=send.await_args.kwargs
         self.assertEqual(payload['chat_id'],-100007);self.assertIn('2,100 تومان',payload['text'])
         self.assertIn('plan &lt;A&gt;',payload['text']);self.assertNotIn('private target',payload['text'])
+        self.assertNotIn('DenaPanel',payload['text'])
         self.assertNotIn('09120000003',payload['text']);self.assertNotIn('invoice-test',payload['text'])
         self.assertEqual(payload['reply_markup'][0][0],{'url':'https://t.me/ReportTestBot?start=plan_6'})
         ns['integration'].transition.return_value='web';send.reset_mock()

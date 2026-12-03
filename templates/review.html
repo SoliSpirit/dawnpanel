@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% load ui %}{% block content %}
 <section class="wrap section narrow"><div class="panel"><span class="eyebrow">یک قدم تا ثبت</span><h1>سفارش را بررسی کنید.</h1>
-<dl class="specs"><dt>خدمت</dt><dd>{{ product.name }}</dd><dt>تعداد</dt><dd>{{ pending.quantity }}</dd><dt>مقصد</dt><dd class="break-text" dir="ltr">{{ pending.target|default:'—' }}</dd>
+<dl class="specs"><dt>خدمت</dt><dd>{{ product.name|customer_text }}</dd><dt>تعداد</dt><dd>{{ pending.quantity }}</dd><dt>مقصد</dt><dd class="break-text" dir="ltr">{{ pending.target|default:'—' }}</dd>
 {% include 'partials/tax_lines.html' with amounts=quote only %}
 <dt>مبلغ نهایی</dt><dd><strong>{{ total|number }} تومان</strong></dd></dl>
 <form method="post" action="/account/checkout/">{% csrf_token %}<input type="hidden" name="key" value="{{ pending.key }}"><button class="button full">تأیید و پرداخت از کیف پول</button></form>

@@ -86,6 +86,11 @@
 .family-title{font-size:16px;line-height:1.7;overflow-wrap:anywhere}
 .family-card-bottom{margin-top:5px;font-variant-numeric:tabular-nums}
 .fold-action,.drawer-order{display:inline-flex;align-items:center;gap:9px;color:var(--shop-accent);font-weight:600;font-size:12px}
+.card-buy-action{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:4px 11px;border-radius:10px;background:var(--shop-accent-soft);color:var(--shop-accent);font-weight:700;font-size:12px}
+.card-buy-action .ui-icon{width:17px;height:17px}
+.family-buy-link:hover .card-buy-action,.family-buy-link:focus-visible .card-buy-action{background:var(--shop-accent);color:var(--shop-button-text)}
+.family-buy-link:focus-visible{outline:3px solid var(--shop-accent);outline-offset:-3px}
+.family-purchase:target{scroll-margin-block-start:18px}
 .fold-chevron{display:inline-block;width:8px;height:8px;margin-block-start:-4px;border:solid currentColor;border-width:0 1.75px 1.75px 0;transform:rotate(45deg)}
 .when-open{display:none}details[open]>summary .when-open{display:inline}details[open]>summary .when-folded{display:none}
 details[open]>summary .fold-chevron{transform:rotate(225deg);margin-block-start:4px}
