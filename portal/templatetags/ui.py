@@ -33,7 +33,7 @@ def fa_decimal(value):
 
 
 @register.simple_tag
-def review_page_links(page):
+def page_links(page):
     total=page.paginator.num_pages
     pages=(range(1,total+1) if total<=7 else page.paginator.get_elided_page_range(page.number,on_each_side=1,on_ends=1))
     return [n if isinstance(n,int) else None for n in pages]

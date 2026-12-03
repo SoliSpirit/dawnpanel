@@ -33,11 +33,11 @@
       <a class="store-reset" href="{{ catalog_path }}{% if not section and platform %}?platform={{ platform }}{% elif collection %}?collection={{ collection }}{% endif %}">پاک‌کردن فیلترها</a>
       <div class="filter-help"><strong>برای انتخاب کمک می‌خواهی؟</strong><p>قبل از خرید، شرایط و نوع تحویل پلن را بررسی کن.</p><a href="/contact/">ارتباط با پشتیبانی ←</a></div>
     </details></aside>
-    <section class="store-results" aria-label="محصولات">
+    <section class="store-results" id="store-results" tabindex="-1" aria-label="محصولات">
       <div class="store-results-heading"><h2>{{ section_label }}{% if kind_label %} · {{ kind_label }}{% elif legacy_category %} · فیلتر قبلی{% endif %}</h2><span>{{ page.paginator.count|fa_number }} محصول · صفحه {{ page.number|fa_number }}</span></div>
       {% if q %}<p class="store-search-terms">نتایج جست‌وجو برای <bdi>«{{ q }}»</bdi></p>{% endif %}
       <div class="family-grid">{% for family in page %}{% include 'partials/family_card.html' %}{% empty %}<div class="empty"><h3>محصولی با این مشخصات پیدا نشد.</h3><p>عبارت جستجو یا فیلترها را تغییر بده.</p><a href="/services/">بازگشت به فروشگاه</a></div>{% endfor %}</div>
-      {% include 'partials/pagination.html' %}
+      {% include 'partials/pagination.html' with pager_anchor='#store-results' %}
     </section>
   </div>
 </div>

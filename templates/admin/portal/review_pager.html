@@ -1,5 +1,5 @@
 {% load ui %}
-{% if page.has_other_pages %}{% review_page_links page as numbers %}
+{% if page.has_other_pages %}{% page_links page as numbers %}
 <nav class="rv-pager" aria-label="صفحه‌بندی گزارش">
   <div class="rv-page-info"><strong>صفحهٔ {{ page.number|fa_number }} از {{ page.paginator.num_pages|fa_number }}</strong><span>نمایش {{ page.start_index|fa_number }} تا {{ page.end_index|fa_number }} از {{ page.paginator.count|fa_number }} مورد</span></div>
   <div class="rv-page-controls">

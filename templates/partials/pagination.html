@@ -1,5 +1,24 @@
-{% if page.has_other_pages %}<nav class="pagination" aria-label="صفحه‌بندی">
-{% if page.has_previous %}<a href="{% querystring page=page.previous_page_number %}">صفحه قبل</a>{% endif %}
-<span>{{ page.number }} از {{ page.paginator.num_pages }}</span>
-{% if page.has_next %}<a href="{% querystring page=page.next_page_number %}">صفحه بعد</a>{% endif %}
-</nav>{% endif %}
+{% load ui %}
+{% if page.has_other_pages %}{% page_links page as numbers %}
+<nav class="page-nav" id="pagination" aria-label="صفحه‌بندی" dir="rtl">
+  <div class="pager-rail{% if numbers|length > 4 %} pager-rail-long{% endif %}">
+    {% if page.has_previous %}
+      <a class="pager-step pager-prev" rel="prev" href="{% querystring page=page.previous_page_number %}{{ pager_anchor }}" aria-label="صفحهٔ قبلی">{% icon 'chevron' %}<span>قبلی</span></a>
+    {% else %}
+      <span class="pager-step pager-prev" aria-disabled="true">{% icon 'chevron' %}<span>قبلی</span></span>
+    {% endif %}
+    <div class="pager-digits">
+      {% for n in numbers %}
+        {% if not n %}<span class="pager-gap" aria-hidden="true">…</span>
+        {% elif n == page.number %}<span class="pager-number" aria-current="page"><span class="pager-sr">صفحهٔ فعلی، </span>{{ n|fa_number }}<span class="pager-sr"> از {{ page.paginator.num_pages|fa_number }}</span></span>
+        {% else %}<a class="pager-number" href="{% querystring page=n %}{{ pager_anchor }}" aria-label="صفحهٔ {{ n|fa_number }}">{{ n|fa_number }}</a>{% endif %}
+      {% endfor %}
+    </div>
+    {% if page.has_next %}
+      <a class="pager-step pager-next" rel="next" href="{% querystring page=page.next_page_number %}{{ pager_anchor }}" aria-label="صفحهٔ بعدی"><span>بعدی</span>{% icon 'chevron' %}</a>
+    {% else %}
+      <span class="pager-step pager-next" aria-disabled="true"><span>بعدی</span>{% icon 'chevron' %}</span>
+    {% endif %}
+  </div>
+</nav>
+{% endif %}
