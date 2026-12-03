@@ -9,7 +9,7 @@ from django.http import Http404,HttpResponse,HttpResponseForbidden,JsonResponse
 from django.contrib.auth import login,logout
 from django.contrib.auth.decorators import login_required,permission_required
 from django.contrib import messages
-from django.core.paginator import Paginator
+from django.core.paginator import InvalidPage,Paginator
 from django.db.models import F,Q,Sum
 from django.db import transaction
 from django.views.decorators.http import require_POST,require_GET,require_http_methods
@@ -70,6 +70,12 @@ def catalog_section(request,section_key):
         return redirect(reverse('ai_catalog',query=request.GET),permanent=True)
     return catalog(request,section_key=section_key)
 
+def _public_page(request,items,size):
+    numbers=request.GET.getlist('page')
+    if numbers and (len(numbers)!=1 or not numbers[0].isdecimal()):raise Http404
+    try:return Paginator(items,size).page(numbers[0] if numbers else 1)
+    except InvalidPage:raise Http404 from None
+
 @require_http_methods(['GET','HEAD'])
 def catalog(request,section_key=None):
     if not section_key and (request.GET.get('platform')=='telegram' or request.GET.get('section')=='telegram'):
@@ -97,12 +103,7 @@ def catalog(request,section_key=None):
         filtered.sort(key=lambda f:(f.minimum is None, (f.minimum or 0)*(-1 if sort=='-price' else 1)))
     label=next((row[1] for row in TAXONOMY if row[0]==(section or platform)),
                {'subscriptions':'اشتراک‌ها و ابزارها','messaging':'خدمات پیام‌رسان‌ها'}.get(collection,'همه محصولات'))
-    paginator=Paginator(filtered,12)
-    if section_key and request.GET.get('page'):
-        from django.core.paginator import InvalidPage
-        try:page=paginator.page(request.GET['page'])
-        except InvalidPage: raise Http404 from None
-    else:page=paginator.get_page(request.GET.get('page'))
+    page=_public_page(request,filtered,12)
     heading,description=SECTION_COPY.get(section_key,('فروشگاه دان‌پنل','انتخاب اشتراک و خدمات دیجیتال بر اساس دسته‌بندی؛ مقایسه پلن‌ها و خرید از دان‌پنل.'))
     return render(request,'catalog.html',{'page':page,'platform':platform,'q':q,'category':category,
         'section':section,'sort':sort,'categories':category_tiles(scope if collection else items),'section_label':label,
@@ -432,16 +433,17 @@ def staff_order(request,pk):
 
 @require_http_methods(['GET','HEAD'])
 def blog(request):
-    from django.core.paginator import InvalidPage
-    pager=Paginator(Post.objects.filter(published=True).order_by('-first_published_at','-pk'),9)
-    try:page=pager.page(request.GET.get('page','1'))
-    except InvalidPage:raise Http404 from None
+    page=_public_page(request,Post.objects.filter(published=True).order_by('-first_published_at','-pk'),9)
     return render(request,'blog.html',{'page':page,'title':'مجلهٔ دان‌پنل | راهنمای اشتراک‌ها و خدمات دیجیتال',
         'description':'راهنماهای دان‌پنل برای انتخاب و استفاده از اشتراک‌ها و خدمات دیجیتال، مدیریت حساب و پیگیری سفارش‌ها.'})
 
 @require_http_methods(['GET','HEAD'])
 def post(request,slug):
     p=get_object_or_404(Post,published=True,slug=slug)
+    # Production collation accepts alternate spellings; only the stored local
+    # permalink serves the article. Its editorial canonical is just metadata.
+    if slug!=p.slug:
+        return redirect(reverse('post',kwargs={'slug':p.slug},query=request.GET),permanent=True)
     response=render(request,'post.html',{'post':p,'title':p.title,'description':p.summary})
     if p.seo_noindex:response['X-Robots-Tag']='noindex, follow'
     return response

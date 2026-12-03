@@ -927,6 +927,28 @@ class SecurityAndCommerceTests(TransactionTestCase):
         self.assertContains(response,'BreadcrumbList')
         self.assertContains(self.client.get('/robots.txt'),'Disallow: /admin')
 
+    def test_public_listings_do_not_repeat_content_for_invalid_page_numbers(self):
+        for path in ('/services/','/blog/'):
+            for query in ('page=999','page=0','page=oops','page=','page=1&page=2'):
+                with self.subTest(path=path,query=query):
+                    self.assertEqual(self.client.get(f'{path}?{query}').status_code,404)
+        self.assertEqual(self.client.get('/services/',{'q':'zz-no-match'}).status_code,200)
+        self.assertEqual(self.client.head('/services/?page=999').status_code,404)
+
+    def test_article_spelling_alias_does_not_render_a_second_copy(self):
+        p=Post.objects.create(title='راهنمای خرید',slug='Order-Guide',summary='خلاصه',body='متن',
+                              author=self.user,published=True,seo_canonical='https://example.org/editorial/')
+        alias='/blog/ORDER-GUIDE/?utm_source=magazine'
+        public=Client()
+        # A case-sensitive backend may not resolve the alias in the first place.
+        if Post.objects.filter(slug='ORDER-GUIDE').exists():
+            r=public.head(alias)
+            self.assertRedirects(r,p.get_absolute_url()+'?utm_source=magazine',status_code=301,fetch_redirect_response=False)
+        else:self.assertEqual(public.get(alias).status_code,404)
+        self.assertContains(public.get(p.get_absolute_url()),'<link rel="canonical" href="https://example.org/editorial/">')
+        p.published=False;p.save(update_fields=['published'])
+        self.assertEqual(public.get(alias).status_code,404)
+
     def test_journal_desk_edits_search_metadata_without_changing_visible_copy_and_keeps_urls(self):
         import json,re
         from html.parser import HTMLParser
