@@ -1,4 +1,5 @@
 import secrets,uuid
+from collections import Counter
 from datetime import timedelta
 from django.utils.encoding import iri_to_uri
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -22,6 +23,7 @@ from .services import *
 from .publication import published_products
 from .store_catalog import families, category_tiles, filter_families, TAXONOMY, MESSAGING
 from .catalog_pages import SECTION_COPY, section_url
+from .messenger_kinds import KINDS
 from .product_seo import plan_page
 from .templatetags.storefront import family_cover
 from .site_issues import report_dependency
@@ -96,9 +98,22 @@ def catalog(request,section_key=None):
     category=request.GET.get('category','')
     q=request.GET.get('q','')[:100].strip()
     scope=filter_families(items,section=section,platform=platform,collection=collection)
-    category_ids={p.category_id for f in scope for p in f.search_plans if not platform or p.platform==platform}
-    if category not in {str(pk) for pk in category_ids}: category=''
-    filtered=filter_families(scope,platform=platform,category=category,query=q)
+    # Continue resolving old numeric bookmarks against their original SKU sets.
+    # In new menus only subscriptions use those IDs; messenger choices are order types.
+    subscription_ids=set();service_ids=set()
+    for f in scope:
+        ids=subscription_ids if f.subscription else service_ids
+        ids.update(str(p.category_id) for p in f.search_plans if not platform or p.platform==platform)
+    kind=category if category in KINDS else ''
+    if not kind and category not in subscription_ids and category not in service_ids:category=''
+    messaging_nav=(section or platform) in MESSAGING or collection=='messaging'
+    searched=filter_families(scope,platform=platform,query=q) if q else scope
+    if kind:filtered=[f for f in searched if f.service_kind==kind]
+    elif category:filtered=filter_families(searched,platform=platform,category=category,query=q)
+    else:filtered=list(searched)
+    kinds_present={f.service_kind for f in scope if f.service_kind}
+    kind_counts=Counter(f.service_kind for f in searched if f.service_kind)
+    kind_options=[{'key':k,'label':v,'count':kind_counts[k]} for k,v in KINDS.items() if k in kinds_present or k==kind]
     sort=request.GET.get('sort','')
     if sort not in {'price','-price'}: sort=''
     if sort in {'price','-price'}:
@@ -107,10 +122,16 @@ def catalog(request,section_key=None):
                {'subscriptions':'اشتراک‌ها و ابزارها','messaging':'خدمات پیام‌رسان‌ها'}.get(collection,'همه محصولات'))
     page=_public_page(request,filtered,12)
     heading,description=SECTION_COPY.get(section_key,('فروشگاه دان‌پنل','انتخاب اشتراک و خدمات دیجیتال بر اساس دسته‌بندی؛ مقایسه پلن‌ها و خرید از دان‌پنل.'))
+    tiles=scope if collection else items
+    if messaging_nav:
+        tiles=[f for f in items if f.section in MESSAGING]
+        if not section_key:heading=label
     return render(request,'catalog.html',{'page':page,'platform':platform,'q':q,'category':category,
-        'section':section,'sort':sort,'categories':category_tiles(scope if collection else items),'section_label':label,
+        'section':section,'sort':sort,'categories':category_tiles(tiles),'section_label':label,
         'collection':collection,'collection_tab':collection or ('messaging' if (section or platform) in MESSAGING else 'subscriptions' if section or platform else ''),
-        'catalog_categories':Category.objects.filter(pk__in=category_ids),
+        'messaging_nav':messaging_nav,'kind_options':kind_options,'kind_label':KINDS.get(kind,''),
+        'service_count':sum(kind_counts.values()),'legacy_category':category in service_ids and category not in subscription_ids,
+        'catalog_categories':Category.objects.filter(pk__in=subscription_ids),
         'landing':section_key,'catalog_heading':heading,'landing_empty':bool(section_key and not scope),
         'catalog_path':section_url(section) if section in SECTION_COPY else reverse('catalog'),
         'title':(heading if section_key else label)+' | فروشگاه دان‌پنل','description':description})
@@ -193,8 +214,10 @@ def product(request,pk,slug=None):
             return response
     private=restored or request.method=='POST'
     page_copy=plan_page(p,family)
+    related=[f for f in items if f.section==family.section and f is not family]
+    if family.service_kind:related.sort(key=lambda f:f.service_kind!=family.service_kind)
     response=render(request,'product.html',{'product':p,'family':family,
-        'related':[f for f in items if family and f.section==family.section and f is not family][:4],
+        'related':related[:4],
         'form':form,'pricing':pricing,'quote':quote,'display_total':quote.total if quote else None,'restored':restored,
         'orderable':minimum is not None,'editing':editing,'adjusted':adjusted,'private_page':private,
         'sold_out':p.sold_out,'listed_total':listed_total,

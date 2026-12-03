@@ -1043,6 +1043,68 @@ class PriceSyncTests(TransactionTestCase):
         self.assertNotContains(response,self.product.name)
         self.assertEqual(self.client.get('/services/?collection=subscriptions').context['page'].paginator.count,1)
 
+    def test_service_type_finds_both_imports_and_protects_old_filter_links(self):
+        from .models import PublishedWebPlan
+        old=Category.objects.create(name='خدمات بله')
+        new=Category.objects.create(name='🔥 خدمات اپلیکیشن بله')
+        def service(name,cat,platform='bale',**kwargs):
+            return Product.objects.create(name=name,category=cat,platform=platform,price=100,
+                show_on_website=True,**kwargs)
+        views=[service('بازدید ۵ پست آخر کانال بله',old),service('ویو (بازدید) 5 پست آخر کانال بله',new)]
+        react=service('بسته ری‌اکشن مثبت',new)
+        react.is_active=False;react.save(update_fields=['is_active'])
+        self.assertTrue(PublishedWebPlan.objects.filter(product_id=react.pk).exists())
+        service('واکنش نامنتشر',new,is_active=False);service('واکنش فقط ربات',new,'telegram')
+        rubika=service('ری اكشن قلب ❤',old,'rubika')
+        path='/services/category/bale/'
+        landing=self.client.get(path)
+        self.assertEqual({x['key']:x['count'] for x in landing.context['kind_options']},{'post-views':2,'reactions':1})
+        self.assertNotContains(landing,'🔥 خدمات اپلیکیشن بله');self.assertNotContains(landing,'id="store-subcategory"')
+        plan_ids=lambda response:{f.first.pk for f in response.context['page']}
+        self.assertEqual(plan_ids(self.client.get(path,{'category':'post-views'})),{p.pk for p in views})
+        held=self.client.get(path,{'category':'reactions'})
+        self.assertEqual(plan_ids(held),{react.pk});self.assertContains(held,'ناموجود');self.assertContains(held,'noindex,follow')
+        self.assertContains(held,f'<link rel="canonical" href="https://dawnpanel.ir{path}">')
+        self.assertContains(self.client.get(react.get_absolute_url()),path+'?category=reactions#service-types')
+        self.assertEqual(plan_ids(self.client.get(path,{'category':new.pk})),{views[1].pk,react.pk})
+        self.assertEqual(plan_ids(self.client.get('/services/',{'category':old.pk})),{views[0].pk,rubika.pk})
+        for params in ({'category':'reactions'},{'collection':'messaging','category':'reactions'}):
+            self.assertEqual(plan_ids(self.client.get('/services/',params)),{react.pk,rubika.pk})
+        self.assertNotContains(self.client.get('/services/?collection=subscriptions'),'value="reactions"')
+        self.assertNotContains(self.client.get('/sitemap.xml'),'?category=')
+
+    def test_service_type_links_persist_search_and_sort_but_start_on_page_one(self):
+        from html.parser import HTMLParser
+        from urllib.parse import parse_qs,urlsplit
+        class Choices(HTMLParser):
+            def __init__(self):super().__init__();self.links=[];self.in_types=False
+            def handle_starttag(self,k,attrs):
+                a=dict(attrs)
+                if k=='nav' and a.get('id')=='service-types':self.in_types=True
+                if k=='a' and self.in_types:self.links.append((a['href'],a.get('aria-current')))
+            def handle_endtag(self,k):
+                if k=='nav':self.in_types=False
+        def add(name,i):
+            return Product.objects.create(name=name,category=self.category,platform='rubika',price=100+i,show_on_website=True)
+        reactions=[add('ری‌اکشن پست روبیکا '+str(i),i) for i in range(13)]
+        add('ممبر کانال روبیکا',13);add('👁 بازدید پست روبیکا',14)
+        path='/services/category/rubika/'
+        response=self.client.get(path,{'q':'پست','sort':'price','page':'2','category':'reactions'})
+        self.assertEqual([f.first.pk for f in response.context['page']],[reactions[-1].pk])
+        links=Choices();links.feed(response.content.decode())
+        options={}
+        for url,active in links.links:
+            parts=urlsplit(url);qs=parse_qs(parts.query)
+            self.assertEqual(parts.path,path);self.assertEqual(qs['q'],['پست']);self.assertEqual(qs['sort'],['price'])
+            self.assertNotIn('page',qs);k=qs.get('category',[''])[0];options[k]=url
+            self.assertEqual(bool(active),k=='reactions')
+        self.assertEqual(set(options),{'','channel-members','reactions','post-views'})
+        empty=self.client.get(options['channel-members'])
+        self.assertEqual(empty.context['page'].paginator.count,0)
+        self.assertEqual({v['key']:v['count'] for v in empty.context['kind_options']},
+            {'channel-members':0,'reactions':13,'post-views':1})
+        self.assertEqual(self.client.get(options['post-views']).context['page'].paginator.count,1)
+
     def test_card_minimum_uses_actual_quantity_total_not_pack(self):
         from .store_catalog import families
         Product.objects.filter(pk=self.product.pk).update(price_per=1000,min_order=100)

@@ -22,3 +22,11 @@ not publish a product or change a redirect.
   order, in IRR (10 × displayed toman). An out-of-stock amount, if known, is a
   display-only quote. A private restored order or checkout review has no offer
   markup.
+
+On the public messaging landings, **نوع خدمت** filters the published cards
+by what is ordered (e.g. channel members, group members, post views or reactions).
+These `?category=<type>` links are scoped to the current messenger or collection.
+Counts include matching sold-out public pages and respect the current search.
+Numeric category bookmarks retain their original matches. Service types are
+derived from the product title; when the target is unspecified, a general
+member/view or other-services option keeps the item discoverable.

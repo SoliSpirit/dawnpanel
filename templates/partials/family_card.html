@@ -3,7 +3,7 @@
   <summary class="family-toggle">
     <span class="family-art-link">{% include 'partials/family_cover.html' %}</span>
     <span class="family-copy">
-      <span class="family-category">{{ family.label }}</span>
+      <span class="family-category">{{ family.label }}{% if family.service_label %} · {{ family.service_label }}{% endif %}</span>
       <strong class="family-title">{{ family.name }}</strong>
       <span class="family-card-bottom">
         <span>{% if family.sold_out %}<b>ناموجود</b>{% elif family.minimum != None %}{% if family.plans|length > 1 %}<small>از</small> {% endif %}<b>{{ family.minimum|number }}</b> <small>تومان{% if not family.subscription %} / {{ family.first.min_order|number }} عدد{% endif %}</small>{% else %}استعلام قیمت{% endif %}</span>

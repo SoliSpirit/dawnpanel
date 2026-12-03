@@ -1,6 +1,7 @@
 """Presentation-only taxonomy. Plans retain their original checkout identities."""
 from collections import OrderedDict
 from dataclasses import dataclass
+from functools import cached_property
 import re
 import unicodedata
 
@@ -10,6 +11,7 @@ from django.db.models import BooleanField, Case, Value, When
 from .publication import published_products
 from .services import BusinessError, price_for, web_stock_hold
 from .storefront_copy import product_copy
+from .messenger_kinds import KINDS,KIND_ORDER,order_kind
 
 
 TAXONOMY = [
@@ -110,6 +112,14 @@ class Family:
     def subscription(self):
         return self.imported or self.section not in MESSAGING
 
+    @cached_property
+    def service_kind(self):
+        return '' if self.subscription else order_kind(self.section,search_text(self.first.name))
+
+    @property
+    def service_label(self):
+        return KINDS.get(self.service_kind,'')
+
 
 def known_ai_brand(name):
     text = ' '+search_text(name)+' '
@@ -164,7 +174,7 @@ def families():
     for family in groups.values():
         family.plans.sort(key=lambda p:(p.sold_out,p.catalog_price is None,p.catalog_price or 0,p.pk))
     order = {row[0]:index for index,row in enumerate(TAXONOMY)}
-    return sorted(groups.values(), key=lambda f:(order[f.section],not f.imported,f.first.pk))
+    return sorted(groups.values(), key=lambda f:(order[f.section],not f.imported,KIND_ORDER.get(f.service_kind,0),f.first.pk))
 
 
 def category_tiles(items):
@@ -192,7 +202,7 @@ def filter_families(items, *, section='', platform='', category='', query='', co
         if not matches:
             continue
         if query or symbols:
-            copy=' '.join([family.name,family.summary]+[p.name+' '+product_copy(p) for p in matches])
+            copy=' '.join([family.name,family.summary,family.service_label]+[p.name+' '+product_copy(p) for p in matches])
             if symbols and not symbols.issubset(search_symbols(copy)):
                 continue
             text = search_text(copy)
