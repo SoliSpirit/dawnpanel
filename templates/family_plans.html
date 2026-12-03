@@ -1,0 +1,66 @@
+{% extends 'base.html' %}{% load static storefront ui %}
+{% block storefront_assets %}{% include 'partials/storefront_assets.html' %}<link rel="stylesheet" href="{% static 'plan-picker.css' %}"><script defer src="{% static 'order-estimate.js' %}"></script>{% endblock %}
+{% block content %}
+<div class="retail-wrap family-shop">
+  {% section_url family.section as category_url %}
+  <nav class="product-breadcrumb" aria-label="مسیر صفحه"><a href="/">خانه</a><span>/</span><a href="/services/">فروشگاه</a><span>/</span><a href="{{ category_url }}">{{ family.label }}</a><span>/</span><span aria-current="page">{{ family.name }}</span></nav>
+  <header class="picker-hero">
+    {% family_icon family as mark %}
+    <span class="picker-mark{% if not mark %} picker-cover{% endif %}">{% if mark %}<img src="{{ mark }}" alt="" width="90" height="90">{% else %}<img src="{{ family_art.small|default:family_art.image }}" alt="" width="90" height="90">{% endif %}</span>
+    <div><span class="eyebrow">{{ family.label }} / انتخاب پلن</span><h1>{{ family.name }}</h1>
+      <p>{% if family.summary %}{{ family.summary }}{% else %}مدت، شرایط تحویل و مبلغ پلن‌ها را کنار هم ببینید و گزینهٔ مناسب خودتان را انتخاب کنید.{% endif %}</p>
+      <div class="picker-meta"><span>{% icon 'layers' %} {{ family.plans|length|fa_number }} پلن</span>
+        <span>{% if orderable_count %}{{ orderable_count|fa_number }} قابل سفارش{% else %}فعلاً قابل سفارش نیست{% endif %}</span>
+        <a href="#compare">{% icon 'sliders' %} مقایسهٔ پلن‌ها</a>
+      </div>
+    </div>
+  </header>
+  <div class="picker-workspace">
+    <div class="picker-main">
+      {% if groups|length > 1 %}
+      <nav class="picker-types" aria-labelledby="type-title">
+        <h2 class="picker-heading" id="type-title"><span aria-hidden="true">۱</span> نوع اشتراک را انتخاب کنید</h2>
+        <div class="tier-tiles">{% for group in groups %}
+          <a class="tier-tile{% if group.active %} chosen{% endif %}" href="{{ family.plans_url }}?plan={{ group.entry.pk|stringformat:'d' }}#tier-{{ group.key }}"{% if group.active %} aria-current="true"{% endif %}>
+            <span class="tier-top">{% if group.key == 'plus' %}{% icon 'plus' %}{% elif group.key == 'go' %}{% icon 'spark' %}{% elif group.key == 'codex' %}{% icon 'toolbox' %}{% else %}{% icon 'layers' %}{% endif %}<small>{{ group.rows|length|fa_number }} گزینه</small></span>
+            <strong><bdi>{{ group.label }}</bdi></strong>
+            <span class="tier-from">{% if group.first.catalog_price != None %}از {% endif %}{% include 'partials/plan_amount.html' with plan=group.first only %}</span>
+          </a>
+        {% endfor %}</div>
+      </nav>{% endif %}
+      <section id="plan-options" tabindex="-1" aria-labelledby="options-title">
+        <h2 class="picker-heading" id="options-title"><span aria-hidden="true">{% if groups|length > 1 %}۲{% else %}۱{% endif %}</span> همهٔ پلن‌ها و قیمت‌ها</h2>
+        <p class="picker-hint">برای دیدن خلاصهٔ سفارش، روی پلن دلخواه بزنید.</p>
+        {% for group in groups %}<div class="tier-block" id="tier-{{ group.key }}" tabindex="-1">
+          {% if group.label %}<h3><bdi>{{ group.label }}</bdi></h3>{% endif %}
+          <ul class="picker-rows">{% for row in group.rows %}{% with plan=row.plan %}
+            <li><a class="picker-option{% if plan.pk == selected.pk %} chosen{% endif %}" href="{{ family.plans_url }}?plan={{ plan.pk|stringformat:'d' }}#purchase"{% if plan.pk == selected.pk %} aria-current="true"{% endif %}>
+              <span class="option-mark" aria-hidden="true">{% if plan.pk == selected.pk %}✓{% endif %}</span>
+              <span class="option-label"><strong>{{ row.name }}</strong>{% if plan.pk == selected.pk %}<small>انتخاب شما</small>{% elif plan.visual.duration_months %}<small>{{ plan.visual.duration_months|fa_number }} ماه</small>{% endif %}</span>
+              <span class="option-amount">{% include 'partials/plan_amount.html' with plan=plan only %}</span>
+            </a></li>
+          {% endwith %}{% endfor %}</ul>
+        </div>{% endfor %}
+      </section>
+    </div>
+    {% include 'partials/plan_purchase.html' with product=selected %}
+  </div>
+  <section class="picker-comparison" id="compare" tabindex="-1" aria-labelledby="compare-title">
+    <h2 class="picker-heading" id="compare-title">{% icon 'sliders' %} مقایسهٔ پلن‌ها</h2>
+    <p class="picker-hint">برای خواندن شرایط کامل، نام پلن را انتخاب کنید.</p>
+    <table><caption class="visually-hidden">مقایسهٔ قیمت و مشخصات پلن‌های {{ family.name }}</caption>
+      <thead><tr><th scope="col">پلن</th><th scope="col">توضیحات و شرایط</th><th scope="col">مبلغ سفارش</th></tr></thead>
+      <tbody>{% for group in groups %}{% for row in group.rows %}{% with plan=row.plan %}
+        <tr><th scope="row"><a href="{{ plan.get_absolute_url }}">{{ row.name }} <span aria-hidden="true">←</span></a></th>
+          <td>{% if row.intro %}{{ row.intro }}{% elif plan.visual.duration_months %}مدت اعتبار: {{ plan.visual.duration_months|fa_number }} ماه{% else %}شرایط این گزینه را در صفحهٔ پلن ببینید.{% endif %}</td>
+          <td class="compare-amount">{% include 'partials/plan_amount.html' with plan=plan only %}</td></tr>
+      {% endwith %}{% endfor %}{% endfor %}</tbody>
+    </table>
+  </section>
+  <section class="product-information product-faq picker-faq"><h2>پرسش‌های متداول</h2>
+    <details><summary>شرایط تحویل هر پلن را کجا ببینم؟</summary><p>در جدول مقایسه روی نام پلن بزنید تا توضیحات همان گزینه باز شود. اگر دربارهٔ روش تحویل پرسشی دارید، <a href="/contact/">پیش از سفارش از پشتیبانی بپرسید</a>.</p></details>
+    <details><summary>با انتخاب پلن، از کیف پولم پول کم می‌شود؟</summary><p>خیر. بعد از انتخاب پلن، مبلغ نهایی را در مرور سفارش می‌بینید. برداشت از کیف پول فقط با تأیید پرداخت انجام می‌شود.</p></details>
+  </section>
+  {% if related %}<section class="related-families"><div class="store-results-heading"><h2>محصولات مرتبط</h2><a href="{{ category_url }}">مشاهدهٔ دسته ←</a></div><div class="family-grid">{% for family in related %}{% include 'partials/family_card.html' %}{% endfor %}</div></section>{% endif %}
+</div>
+{% endblock %}

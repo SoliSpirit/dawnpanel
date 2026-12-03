@@ -989,7 +989,10 @@ class PriceSyncTests(TransactionTestCase):
 
     def test_catalog_groups_parent_but_retains_plan_identity(self):
         from .store_catalog import families
+        from .models import ProductPageCopy,ProductTax
         plan=self.add_family_plan()
+        ProductTax.objects.create(product=plan,percent=10)
+        ProductPageCopy.objects.create(product=plan,intro='یک سال برای {min} حساب <نمونه> · پریم استور')
         groups=families()
         self.assertEqual(len(groups),1)
         self.assertEqual(groups[0].name,'Example family')
@@ -998,13 +1001,68 @@ class PriceSyncTests(TransactionTestCase):
         response=self.client.get('/services/')
         self.assertEqual(response.status_code,200)
         self.assertContains(response,'data-family-card',count=1)
-        self.assertNotContains(response,'#purchase"')
-        for sku in (self.product,plan):self.assertContains(response,f'href="{sku.get_absolute_url()}"')
-        response=self.client.get(plan.get_absolute_url())
+        url=groups[0].plans_url
+        self.assertContains(response,f'href="{url}"')
+        self.assertNotContains(response,'Annual');self.assertNotContains(response,'<details class="family-card"')
+        response=self.client.get(url)
+        self.assertContains(response,'<h1>Example family</h1>')
+        self.assertContains(response,'CollectionPage');self.assertNotContains(response,'schema.org/InStock')
+        self.assertContains(response,'یک سال برای ۱ حساب &lt;نمونه&gt;');self.assertNotContains(response,'پریم استور')
+        self.assertNotContains(response,self.link.source_url)
+        for sku in (self.product,plan):
+            self.assertContains(response,f'href="{sku.get_absolute_url()}"')
+            self.assertContains(response,f'href="{url}?plan={sku.pk}#purchase"')
+        self.assertNotContains(response,'name="target"')
+        self.assertContains(self.client.get('/sitemap.xml'),f'<loc>https://dawnpanel.ir{url}</loc>',count=1)
+        # Changing the default selection by price never changes the family URL.
+        self.product.price=2800;self.product.save(update_fields=['price'])
+        self.assertEqual(self.client.get(url).context['selected'].pk,plan.pk)
+        self.assertContains(self.client.get('/services/'),f'href="{url}"')
+        response=self.client.get(url,{'plan':plan.pk})
         self.assertContains(response,'aria-current="true"')
-        self.assertContains(response,self.product.get_absolute_url())
-        self.assertContains(response,'action="'+plan.get_absolute_url()+'"')
-        self.assertEqual(response.context['product'].pk,plan.pk)
+        self.assertContains(response,'noindex,follow')
+        self.assertContains(response,f'<link rel="canonical" href="https://dawnpanel.ir{url}">')
+        self.assertContains(response,f'<form method="post" action="{plan.get_absolute_url()}">')
+        self.assertEqual(response.context['quote'].total,2640)
+        self.assertNotIn('order_draft',self.client.session)
+        self.assertNotIn('checkout',self.client.session)
+        self.assertEqual(self.client.post(url,{'quantity':1}).status_code,405)
+        self.assertEqual(self.client.get(plan.get_absolute_url()).context['product'].pk,plan.pk)
+
+    def test_comparison_only_uses_public_siblings_and_keeps_unavailable_variants(self):
+        chosen=self.add_family_plan()
+        url=f'/services/plans/{min(self.product.pk,chosen.pk)}/'
+        other=Product.objects.create(name='Other family',category=self.category,platform='ai',price=500,show_on_website=True)
+        hidden=Product.objects.create(name='نام پنهان',category=self.category,platform='ai',price=700,show_on_telegram=True)
+        SourceProduct.objects.create(source='premstore',external_id='13',product_id=hidden.pk,
+                                    source_url=self.link.source_url,last_price=700,available=True)
+        for query in (f'plan={other.pk}',f'plan={hidden.pk}',f'plan={chosen.pk}&plan={self.product.pk}','plan=','plan=x'):
+            self.assertEqual(self.client.get(url+'?'+query).status_code,404)
+        self.assertEqual(self.client.get(f'/services/plans/{hidden.pk}/').status_code,404)
+        SourceProduct.objects.filter(product_id=chosen.pk).update(available=False)
+        response=self.client.get(url,{'plan':chosen.pk})
+        self.assertContains(response,'Annual');self.assertContains(response,'ناموجود')
+        self.assertNotContains(response,'name="quantity"');self.assertNotContains(response,hidden.name)
+        self.assertEqual(response.context['orderable_count'],1)
+        self.link.available=False;self.link.save(update_fields=['available'])
+        response=self.client.get(url)
+        self.assertEqual(response.context['orderable_count'],0);self.assertNotContains(response,'name="quantity"')
+        chosen.show_on_website=False;chosen.save()
+        self.assertRedirects(self.client.get(url),self.product.get_absolute_url())
+
+    def test_tier_navigation_and_comparison_cover_every_real_variant(self):
+        from .models import ProductVisual
+        plan=self.add_family_plan()
+        ProductVisual.objects.filter(product_id=plan.pk).update(plan_name='پلاس یک‌ماهه')
+        for i,name in enumerate(('پلاس سه‌ماهه','Go یک‌ماهه','کدکس ۲۵۰۰ کردیت'),20):
+            extra=Product.objects.create(name=name,category=self.category,platform='ai',price=i*100,show_on_website=True)
+            SourceProduct.objects.create(source='premstore',external_id=str(i),product_id=extra.pk,
+                                         source_url=self.link.source_url,last_price=200,available=True)
+        response=self.client.get(f'/services/plans/{self.product.pk}/',{'plan':plan.pk})
+        groups={g['key']:g for g in response.context['groups']}
+        self.assertEqual({k:len(g['rows']) for k,g in groups.items()},{'go':1,'plus':2,'codex':1,'other':1})
+        self.assertContains(response,'class="picker-option',count=5)
+        self.assertTrue(groups['plus']['active']);self.assertEqual(groups['plus']['entry'].pk,plan.pk)
 
     def test_family_search_matches_plan_not_just_parent(self):
         self.add_family_plan()
@@ -1239,11 +1297,15 @@ class PriceSyncTests(TransactionTestCase):
         plan=self.add_family_plan()
         user=User.objects.create_user(username='family-buyer')
         self.client.force_login(user)
+        picker=self.client.get(f'/services/plans/{self.product.pk}/',{'plan':plan.pk})
+        self.assertContains(picker,'name="target"');self.assertContains(picker,'action="'+plan.get_absolute_url()+'"')
+        self.assertNotIn('checkout',self.client.session)
         response=self.client.post(plan.get_absolute_url(),{'quantity':1,'target':'buyer@example.test'})
         self.assertEqual(response.status_code,200)
         self.assertTemplateUsed(response,'review.html')
         self.assertEqual(self.client.session['checkout']['product_id'],plan.pk)
         self.assertEqual(self.client.session['checkout']['quoted_total'],2400)
+        self.assertNotContains(self.client.get(f'/services/plans/{self.product.pk}/'), 'buyer@example.test')
         self.product.refresh_from_db()
         self.assertEqual(self.product.price,1000)
 

@@ -1,0 +1,25 @@
+{% load ui %}
+<aside class="family-purchase" id="purchase" tabindex="-1" aria-labelledby="purchase-heading">
+  <span class="eyebrow">{% if family_picker %}{% icon 'bag' %} {% endif %}خلاصه انتخاب شما</span>
+  <h2 id="purchase-heading">{{ family.name }}</h2>
+  <p class="selected-plan-label">{{ product.visual.plan_name|default:product.name|customer_text }}{% if family_picker %} · <a href="#plan-options">تغییر پلن</a>{% endif %}</p>
+  {% if selected_intro %}<p class="selected-plan-intro">{{ selected_intro }}</p>{% endif %}
+  {% if adjusted %}<p class="order-restored" role="status">تعداد قبلی دیگر قابل سفارش نیست. فرم با حداقل تعداد فعلی باز شد؛ قبل از ادامه، تعداد و مبلغ را بررسی کن.</p>
+  {% elif editing %}<p class="order-restored" role="status">در حال اصلاح سفارش هستی. پس از تغییر تعداد یا مقصد، دوباره مبلغ را بررسی کن.</p>
+  {% elif restored and orderable %}<p class="order-restored" role="status">پلن و تعداد بازیابی شد. اطلاعات تحویل را وارد کن و مبلغ را بررسی کن.</p>{% endif %}
+  {% if orderable %}
+    <p class="purchase-pricing-label">{% if product.min_order == product.max_order %}مبلغ سفارش{% else %}برآورد مبلغ برای تعداد انتخابی{% endif %}</p>
+    <div class="purchase-price" aria-live="polite"><strong data-order-estimate data-pack="{{ pricing.pack|stringformat:'d' }}" data-unit="{{ pricing.price_per|stringformat:'d' }}" data-tax-bps="{{ pricing.tax_bps|stringformat:'d' }}">{{ display_total|default_if_none:'—'|number }}</strong><span>تومان</span></div>
+    {% if pricing.tax_bps %}<dl class="purchase-breakdown"><dt>مبلغ پیش از مالیات</dt><dd><span data-subtotal>{% if quote %}{{ quote.subtotal|number }}{% else %}—{% endif %}</span> تومان</dd><dt>مالیات ({{ product.tax_percent|floatformat:"-2" }}٪)</dt><dd><span data-tax-amount>{% if quote %}{{ quote.tax_amount|number }}{% else %}—{% endif %}</span> تومان</dd></dl>{% endif %}
+    {% if product.min_order != product.max_order or product.min_order != product.price_per %}<p class="purchase-rate">{{ pricing.pack|number }} تومان به‌ازای {{ product.price_per|number }} عدد{% if pricing.tax_bps %}، پیش از مالیات{% endif %}</p>{% endif %}
+  {% elif sold_out %}<p class="order-restored" role="status"><strong>ناموجود</strong> · در حال حاضر امکان سفارش این پلن نیست.</p>
+    {% if listed_total != None %}<p class="purchase-rate">آخرین قیمت فروش ثبت‌شده برای {{ product.min_order|number }} عدد: {{ listed_total|number }} تومان</p>{% endif %}
+  {% else %}<p class="order-restored">قیمت نیازمند بررسی پشتیبانی است.</p>{% endif %}
+  {% if pricing.stock != None and not sold_out %}<p>موجودی قابل سفارش: {{ pricing.stock|number }} عدد</p>{% endif %}
+  {% if family_picker %}<a class="purchase-support picker-terms" href="{{ product.get_absolute_url }}">مشخصات و شرایط این پلن ←</a>{% endif %}
+  {% if not sold_out %}<form method="post" action="{{ product.get_absolute_url }}">{% csrf_token %}{{ form.as_p }}
+    {% if user.is_authenticated %}<label class="check"><input type="checkbox" required><span>قوانین سفارش را مطالعه کرده‌ام.</span></label>
+    {% else %}<p>بعد از ورود به همین پلن برمی‌گردی و می‌توانی {% if product.need_link %}اطلاعات تحویل را وارد و {% endif %}سفارش را بررسی کنی.</p>{% endif %}
+    <a class="purchase-support" href="/terms/">مشاهده قوانین سفارش</a><button class="button full" type="submit"{% if not orderable %} disabled{% endif %}>{% icon 'bag' %} {% if user.is_authenticated %}بررسی سفارش و ادامه{% else %}ورود و ادامه سفارش{% endif %} ←</button></form>
+  <p class="purchase-note">مبلغ نهایی قبل از برداشت از کیف پول نمایش داده می‌شود. رمز یا کد ورود ارسال نکن.</p>{% endif %}<a class="purchase-support" href="/contact/">سوالی داری؟ از پشتیبانی بپرس ←</a>
+</aside>

@@ -1,22 +1,18 @@
 {% load storefront ui %}
-{% if family.plans|length == 1 and not family.sold_out and family.minimum != None %}
-<a class="family-card family-buy-link" data-family-card href="{{ family.url }}#purchase" aria-label="خرید {{ family.first.name|customer_text }}">
-  {% include 'partials/family_card_face.html' with direct_buy=True %}
-</a>
+{% if family.plans|length > 1 %}
+<a class="family-card family-plans-link" data-family-card href="{{ family.plans_url }}" aria-label="انتخاب از {{ family.plans|length|fa_number }} پلن {{ family.name }}">
+{% elif family.sold_out or family.minimum == None %}
+<a class="family-card" data-family-card href="{{ family.url }}" aria-label="مشاهدهٔ جزئیات {{ family.first.name|customer_text }}">
 {% else %}
-<details class="family-card" data-family-card name="store-cards">
-  <summary class="family-toggle">
-    {% include 'partials/family_card_face.html' with direct_buy=False %}
-  </summary>
-  <div class="family-drawer">
-    {% if family.plans|length > 1 %}
-      <p>برای دیدن شرایط، پلن را انتخاب کن.</p>
-      <ul>{% for plan in family.plans %}<li><a href="{{ plan.get_absolute_url }}"><span>{{ plan.visual.plan_name|default:plan.name|customer_text }}</span><span class="drawer-price">{% if plan.sold_out %}ناموجود{% elif plan.catalog_price != None %}{{ plan.catalog_price|number }} تومان{% else %}استعلام قیمت{% endif %} <b aria-hidden="true">←</b></span></a></li>{% endfor %}</ul>
-    {% else %}
-      {% if family.subscription %}<p>{% if family.first.visual.plan_name %}پلن: {{ family.first.visual.plan_name|customer_text }}{% else %}شرایط اشتراک را پیش از سفارش ببینید.{% endif %}</p>
-      {% else %}<p>حداقل {{ family.first.min_order|number }}{% if family.first.max_order %} و حداکثر {{ family.first.max_order|number }}{% endif %} عدد در هر سفارش</p>{% endif %}
-      <a class="drawer-order" href="{{ family.url }}">مشاهدهٔ جزئیات <span aria-hidden="true">←</span></a>
-    {% endif %}
-  </div>
-</details>
+<a class="family-card family-buy-link" data-family-card href="{{ family.url }}#purchase" aria-label="خرید {{ family.first.name|customer_text }}">
 {% endif %}
+  <span class="family-art-link">{% include 'partials/family_cover.html' %}</span>
+  <span class="family-copy">
+    <span class="family-category">{{ family.label }}{% if family.service_label %} · {{ family.service_label }}{% endif %}</span>
+    <strong class="family-title">{{ family.name }}</strong>
+    <span class="family-card-bottom">
+      <span>{% if family.sold_out %}<b>ناموجود</b>{% elif family.minimum != None %}{% if family.plans|length > 1 %}<small>از</small> {% endif %}<b>{{ family.minimum|number }}</b> <small>تومان{% if not family.subscription %} / {{ family.first.min_order|number }} عدد{% endif %}</small>{% else %}استعلام قیمت{% endif %}</span>
+      <span class="card-buy-action">{% if family.plans|length > 1 %}{% icon 'layers' %} انتخاب پلن <small>{{ family.plans|length|fa_number }} گزینه</small>{% elif family.sold_out or family.minimum == None %}{% icon 'book' %} جزئیات{% else %}{% icon 'bag' %} خرید{% endif %}</span>
+    </span>
+  </span>
+</a>

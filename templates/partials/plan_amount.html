@@ -1,0 +1,1 @@
+{% load ui %}{% if plan.sold_out %}<strong class="picker-status">ناموجود</strong>{% elif plan.catalog_price == None %}<strong class="picker-status">استعلام قیمت</strong>{% else %}<bdi>{{ plan.catalog_price|fa_number }}</bdi> <small>تومان{% if plan.min_order != 1 %} / {{ plan.min_order|fa_number }} عدد{% endif %}</small>{% endif %}

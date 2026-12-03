@@ -8,13 +8,15 @@ from .storefront_copy import destination_guide,plan_details
 from .templatetags.ui import fa_number
 
 
+def plan_text(text,product):
+    return customer_text(text.replace('{min}',fa_number(product.min_order)).replace('{pack}',fa_number(product.price_per)))
+
+
 def plan_page(product,family):
     copy=getattr(product,'page_copy',None)
-    def expand(text):
-        return text.replace('{min}',fa_number(product.min_order)).replace('{pack}',fa_number(product.price_per))
-    heading=customer_text(expand(copy.heading) if copy and copy.heading else product.name)
+    heading=plan_text(copy.heading,product) if copy and copy.heading else customer_text(product.name)
     digital=product.platform=='ai' or (family.imported and family.section not in MESSAGING)
-    intro=expand(copy.intro) if copy and copy.intro else ''
+    intro=plan_text(copy.intro,product) if copy and copy.intro else ''
     if not intro:
         # A newly published plan also has a useful default. Do not copy a
         # sibling's activation method, duration, delivery promises or price.
@@ -30,6 +32,6 @@ def plan_page(product,family):
     intro=customer_text(' '.join(intro.split()))
     return {'heading':heading,'title':heading+' | دان‌پنل','intro':intro,
             'description':customer_text(product.seo_description) or Truncator(intro).chars(160),
-            'digital':digital,'note':customer_text(expand(copy.buying_note)) if copy else '','details':plan_details(product,family),
+            'digital':digital,'note':plan_text(copy.buying_note,product) if copy else '','details':plan_details(product,family),
             'guide':Post.objects.filter(pk=copy.guide_id,published=True).only('title','slug').first()
                     if copy and copy.guide_id else None}

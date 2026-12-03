@@ -13,6 +13,7 @@ if settings.DEBUG:
 urlpatterns.insert(0,path('go/<slug:code>/',v.campaign,name='campaign'))
 urlpatterns.insert(0,re_path(r'^rates/?$',v.removed_page))
 urlpatterns.insert(0,path('services/category/<slug:section_key>/',v.catalog_section,name='catalog_section'))
+urlpatterns.insert(0,path('services/plans/<int:pk>/',v.family_plans,name='family_plans'))
 urlpatterns[:0]=[path('account/charge/crypto/',crypto_topups.crypto_request,name='crypto_request'),
                   path('staff/ticket/<int:pk>/settle-crypto/',crypto_topups.settle_view,name='settle_crypto')]
 from django.views.generic import TemplateView

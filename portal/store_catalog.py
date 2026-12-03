@@ -8,6 +8,7 @@ import unicodedata
 from .models import ProductVisual, SourceProduct
 from .catalog_aliases import web_aliases
 from django.db.models import BooleanField, Case, Value, When
+from django.urls import reverse
 from .publication import published_products
 from .services import BusinessError, price_for, web_stock_hold
 from .storefront_copy import product_copy
@@ -91,6 +92,12 @@ class Family:
     @property
     def url(self):
         return self.first.get_absolute_url()
+
+    @cached_property
+    def plans_url(self):
+        # first is the cheapest orderable SKU and can change on any price or
+        # stock update. Keep the comparison page address independent of that.
+        return reverse('family_plans',args=[min(p.pk for p in self.plans)])
 
     @property
     def minimum(self):

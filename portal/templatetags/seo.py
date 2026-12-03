@@ -44,7 +44,15 @@ def structured_data(context):
     if context.get('landing'):
         heading=context['catalog_heading']
         data={'@context':'https://schema.org','@type':'CollectionPage','name':heading,
-              'description':context['description'],'url':page_seo(context)['canonical'],'inLanguage':'fa-IR'}
+               'description':context['description'],'url':page_seo(context)['canonical'],'inLanguage':'fa-IR'}
+    if context.get('family_picker'):
+        family=context['family']
+        data={'@context':'https://schema.org','@type':'CollectionPage','name':family.name,
+              'url':base+family.plans_url,'description':context['description'],'image':base+context['family_art']['image'],
+              'mainEntity':{'@type':'ItemList','numberOfItems':len(family.plans),'itemListElement':[
+                  {'@type':'ListItem','position':i,'url':base+p.get_absolute_url(),
+                   'name':customer_text((p.visual.plan_name if p.visual else '') or p.name)}
+                  for i,p in enumerate(family.plans,1)]}}
     if post:
         meta=post_seo(post)
         data={'@context':'https://schema.org','@type':'BlogPosting','headline':customer_text(post.title),'description':meta['description'],'datePublished':post.publication_time.isoformat(),'dateModified':post.updated_at.isoformat(),'url':meta['url'],'inLanguage':'fa-IR','author':{'@type':'Organization','name':'تحریریه دان پنل','url':base+'/about/'},'publisher':{'@type':'Organization','name':'دان پنل','url':base}}
@@ -62,6 +70,8 @@ def structured_data(context):
         trail=[('خانه','/'),('فروشگاه','/services/')]
         if context.get('family'):trail.append((context['family'].label,section_url(context['family'].section)))
         trail.append((context['plan_page']['heading'],product.get_absolute_url()))
+    elif context.get('family_picker'):
+        trail=[('خانه','/'),('فروشگاه','/services/'),(family.label,section_url(family.section)),(family.name,family.plans_url)]
     elif context.get('landing'):trail=[('خانه','/'),('فروشگاه','/services/'),(context['catalog_heading'],section_url(context['landing']))]
     elif post:trail=[('خانه','/'),('مجله دان‌پنل','/blog/'),(data['headline'],post.get_absolute_url())]
     if trail:
@@ -77,10 +87,11 @@ def page_seo(context):
     request=context['request'];product=context.get('product')
     title=context.get('title') or 'دان پنل | اشتراک هوش مصنوعی و خدمات دیجیتال'
     description=context.get('description') or 'فروشگاه اشتراک هوش مصنوعی و خدمات پیام‌رسان با حساب یکپارچه و پشتیبانی تیکتی در دان پنل.'
-    art=context.get('plan_art')
+    art=context.get('plan_art') or context.get('family_art')
     image=art['image'] if art else post_image(context['post']) if context.get('post') else static('artwork/hero-light.webp')
     private=context.get('private_page') or request.path.startswith(('/account/','/login/','/admin/','/manage/','/staff/','/payment/'))
     filtered=context.get('landing_empty') or any(request.GET.get(key) for key in ('q','platform','category','section','sort','collection'))
+    if context.get('family_picker') and 'plan' in request.GET:filtered=True
     canonical='https://dawnpanel.ir'+iri_to_uri(product.get_absolute_url() if product else context.get('catalog_path',request.path))
     page=context.get('page')
     if page and page.number>1 and not filtered:

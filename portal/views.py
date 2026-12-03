@@ -136,6 +136,48 @@ def catalog(request,section_key=None):
         'catalog_path':section_url(section) if section in SECTION_COPY else reverse('catalog'),
         'title':(heading if section_key else label)+' | فروشگاه دان‌پنل','description':description})
 
+def _purchase_prices(p):
+    pricing=minimum=listed_total=None
+    try:
+        pricing=pricing_for(p)
+        if p.sold_out:
+            # Display only, never use a stock-free quote to create a checkout.
+            from dataclasses import replace
+            listed_total=replace(pricing,stock=None).quote(p.min_order).total
+        else:
+            minimum=pricing.quote(p.min_order);listed_total=minimum.total
+    except BusinessError: pass
+    return pricing,minimum,listed_total
+
+
+@require_http_methods(['GET','HEAD'])
+def family_plans(request,pk):
+    from .plan_picker import comparison_context
+    items=families()
+    family=next((f for f in items if any(p.pk==pk for p in f.search_plans)),None)
+    if not family:raise Http404
+    if len(family.plans)==1:return redirect(family.first)
+    choice=request.GET.getlist('plan')
+    if choice:
+        p=next((plan for plan in family.plans if choice==[str(plan.pk)]),None)
+        if p is None:raise Http404
+    else:
+        p=family.first
+    if request.path!=family.plans_url:
+        return redirect(family.plans_url+(f'?plan={p.pk}' if choice else ''))
+    pricing,quote,listed_total=_purchase_prices(p)
+    form=OrderForm(initial={'quantity':p.min_order},product=p,collect_target=request.user.is_authenticated,
+                   stock=pricing.stock if pricing else None)
+    return render(request,'family_plans.html',{
+        **comparison_context(family,p),'family_picker':True,'family':family,'selected':p,
+        'orderable_count':sum(plan.catalog_price is not None for plan in family.plans),
+        'family_art':family_cover(family),'related':[f for f in items if f.section==family.section and f is not family][:4],
+        'form':form,'pricing':pricing,'quote':quote,'display_total':quote.total if quote else None,
+        'listed_total':listed_total,'sold_out':p.sold_out,'orderable':quote is not None,
+        'title':f'مقایسه و انتخاب پلن‌های {family.name} | دان‌پنل',
+        'description':f'قیمت، شرایط و موجودی همهٔ پلن‌های {family.name} را مقایسه کنید و پلن دلخواهتان را برای سفارش انتخاب کنید.'})
+
+
 @require_http_methods(['GET','HEAD','POST'])
 @sensitive_post_parameters('target','edit_checkout')
 def product(request,pk,slug=None):
@@ -168,16 +210,7 @@ def product(request,pk,slug=None):
               draft['product_id'] in {p.pk, *(alias.pk for alias in p.web_aliases)}):
             initial['quantity']=draft['quantity']
             restored=True
-    pricing=minimum=listed_total=None
-    try:
-        pricing=pricing_for(p)
-        if p.sold_out:
-            # Display-only value for an unavailable Offer. Never use it to create a checkout.
-            from dataclasses import replace
-            listed_total=replace(pricing,stock=None).quote(p.min_order).total
-        else:
-            minimum=pricing.quote(p.min_order);listed_total=minimum.total
-    except BusinessError: pass
+    pricing,minimum,listed_total=_purchase_prices(p)
     quote=minimum
     adjusted=False
     if (restored or editing) and minimum is not None:
@@ -488,6 +521,7 @@ def sitemap(request):
     items=families()
     entries=[(path,None,None) for path in ['/','/services/','/blog/','/contact/','/faq/','/about/','/terms/','/privacy/']]
     entries += [(section_url(key),None,None) for key in sorted({f.section for f in items} & SECTION_COPY.keys())]
+    entries += [(f.plans_url,None,None) for f in items if len(f.plans)>1]
     entries += [(p.get_absolute_url(),None,family_cover(family,p)['image']) for family in items for p in family.plans]
     entries += [(p.get_absolute_url(),p.updated_at.date().isoformat(),post_image(p))
                 for p in Post.objects.filter(published=True,seo_noindex=False) if not p.seo_canonical or post_seo(p)['self_canonical']]
