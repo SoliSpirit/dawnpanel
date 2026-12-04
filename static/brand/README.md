@@ -1,6 +1,8 @@
 # DawnPanel brand
 
-Original vector logo designed for DawnPanel. `dawn-mark.svg` is the responsive mark used in site headers, footer, favicon and support chat. `dawn-lockup.svg` is the downloadable wordmark for light backgrounds. Website Persian typography remains live HTML for clear rendering and accessibility.
+`dawn-horizon.svg` is the storefront header and footer mark: a folded teal Persian د frames an amber sunrise. Its open silhouette works against both light and dark surfaces. The Persian wordmark remains live HTML.
+
+`dawn-mark.svg` is the original D symbol used in the favicon, admin and support chat. `dawn-lockup.svg` is its downloadable wordmark for light backgrounds.
 
 The public page head links to `/favicon.png` (192×192). Its conventional `/favicon.ico` fallback contains 16, 32, 48 and 96 px renditions. Both are exports of `dawn-mark.svg` in `public_icons/`; keep these URLs stable when updating the artwork.
 
