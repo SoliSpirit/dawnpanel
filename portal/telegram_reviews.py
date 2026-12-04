@@ -21,6 +21,7 @@ from .templatetags.ui import fa_datetime, fa_number
 
 PER_PAGE = 5
 CALLBACK = re.compile(r'pr:([1-9][0-9]{0,15}):([1-9][0-9]{0,7}):(home|events|event|pending|items|detail[pa]|(?:approve|reject|recheck)[hpa]|basis|u[1kf](?:_[a-f0-9]{20})?|ask|all|page|one):([0-9]{1,16})')
+ORIGINAL = re.compile(r'cr:([1-9][0-9]{0,15}):([0-9]{1,16})')
 
 
 def button(batch, action, title, *, page=1, item=0):
@@ -120,12 +121,35 @@ def _topics(event,alerts):
     return topics
 
 
+def review_entry(batch,item=None):
+    """Same scope as the writer. An unrelated pending price isn't part of an ETA alert."""
+    pending=digest_rows(batch,live_pending(batch))
+    if item is not None:
+        pending=pending.filter(pk=item)
+    ids=list(pending.order_by('pk').values_list('pk',flat=True))
+    if ids:return f'پیشنهاد قیمت برای تأیید: {money(len(ids))}',ids
+    rows=digest_rows(batch,batch.items.filter(status='pending'))
+    if item is not None:rows=rows.filter(pk=item)
+    decisions=set(rows.order_by().values_list('decision',flat=True).distinct())
+    if not decisions:text='اطلاع‌رسانی؛ پیشنهاد قیمت تازه‌ای برای تأیید ندارد.'
+    elif decisions=={'applied'}:text='قیمت تأیید و اعمال شده است.'
+    elif decisions=={'rejected'}:text='پیشنهاد قیمت رد شده است.'
+    elif decisions<={'applied','rejected'}:text='همهٔ پیشنهادهای قیمت بررسی شده‌اند.'
+    else:text='پیشنهاد فعالی نمانده است؛ این قیمت قبلاً بررسی شده یا دیگر معتبر نیست.'
+    return text,ids
+
+
+def review_button(batch,ids,*,archive=False):
+    target=ids[0] if len(ids)==1 else 0
+    if archive:return {'text':'باز کردن پیام اصلی برای تأیید','callback_data':f'cr:{batch.pk}:{target}'}
+    label='بررسی و تأیید قیمت' if target else f'بررسی و تأیید {money(len(ids))} پیشنهاد'
+    return button(batch,'detailp' if target else 'pending',label,item=target)
+
+
 def digest(batch, notice=''):
     alerts=batch.changes.exclude(notice='').exists()
     events=list((batch.changes.exclude(notice='') if alerts else batch.changes.all()).order_by('pk'))
-    pending=digest_rows(batch,live_pending(batch))
-    # Derive the count and the single-item target from the same observation set.
-    ids=list(pending.order_by('pk').values_list('pk',flat=True))
+    status,ids=review_entry(batch)
     sources={e.source for e in events} or set(batch.catalog_sources or {}) or set(
         batch.items.order_by().values_list('source',flat=True).distinct())
     source=' و '.join(NAMES[s] for s in sorted(sources) if s in NAMES)
@@ -145,15 +169,14 @@ def digest(batch, notice=''):
             labels=[f'{text}: {money(counts[k])}' for k,text in _TOPICS.items() if counts[k]]
             lines.extend(' · '.join(labels[i:i+3]) for i in range(0,len(labels),3))
     elif not ids:lines.append('تغییری ثبت نشد.')
+    lines.append(status)
     if notice:lines.append(notice)
     choices=[]
-    if len(ids)==1:choices.append(button(batch,'detailp','بررسی پیشنهاد قیمت',item=ids[0]))
-    elif ids:choices.append(button(batch,'pending',f'بررسی {money(len(ids))} پیشنهاد'))
     if len(events)==1:choices.append(button(batch,'event','جزئیات تغییر',item=events[0].pk))
     elif events:choices.append(button(batch,'events','جزئیات تغییرات'))
     more=[web(batch)]
     if batch.items.exists():more.insert(0,button(batch,'items','محصولات گزارش'))
-    return packet(lines,([choices] if choices else [])+[more])
+    return packet(lines,([[review_button(batch,ids)]] if ids else [])+([choices] if choices else [])+[more])
 
 
 def index(batch,number,pending,notice=''):
@@ -164,6 +187,10 @@ def index(batch,number,pending,notice=''):
            f'گزارش {fa_number(batch.pk)} · صفحهٔ {fa_number(page.number)} از {fa_number(page.paginator.num_pages)}']
     if notice:lines+=['',notice]
     keys=[]
+    if not pending or not page.paginator.count:
+        status,ids=review_entry(batch)
+        lines.append(status)
+        if ids:keys.append([review_button(batch,ids)])
     if page.paginator.count:
         for i in page:
             keys.append([button(batch,detail,unescape(name(i,52)),page=page.number,item=i.pk)])
@@ -210,7 +237,18 @@ def delta_amount(e,*,alert=False,brief=False):
     return '\n'.join(parts)
 
 
-def change_cards(batch,number,target,*,alerts=False):
+def change_cards(batch,number,target,*,alerts=False,archive_user=None):
+    archive=archive_user is not None
+    def nav(action,label,pg=1,idx=0):
+        if archive:return {'text':label,'callback_data':f'cd:{batch.pk}:{pg}:{idx}'}
+        return button(batch,action,label,page=pg,item=idx)
+    def card(lines,keys,item=None):
+        status,ids=review_entry(batch,item)
+        if ids and (not archive or archive_user in subscribers('price_review') and original_receipts(batch,archive_user).exists()):
+            keys.insert(0,[review_button(batch,ids,archive=archive)])
+        if archive:
+            lines.insert(1,'بایگانی فقط‌خواندنی · تصمیم‌گیری در پیام اصلی یا پنل سایت')
+        return packet([*lines,'',status],keys)
     events=batch.changes.exclude(notice='') if alerts else batch.changes.all()
     if target:
         e=events.filter(pk=target).first()
@@ -219,25 +257,29 @@ def change_cards(batch,number,target,*,alerts=False):
         page_url=e.alert_page if alerts else e.page_url
         if page_url:keys.append([{'text':'صفحهٔ منبع','url':iri_to_uri(page_url)}])
         keys.append([{'text':'بررسی همین تغییر در پنل','url':batch_url(batch.pk,query={'event':e.pk})}])
-        if e.item_id:keys.append([button(batch,'detaila','مقایسه و بررسی قیمت فروش',item=e.item_id)])
-        keys.append([button(batch,'events','بازگشت به تغییرات',page=number)])
+        if e.item_id:
+            keys.append([{'text':'مقایسه و تصمیم‌گیری در پنل','url':batch_url(batch.pk,query={'item':e.item_id})}
+                         if archive else button(batch,'detaila','جزئیات قیمت فروش',item=e.item_id)])
+        keys.append([nav('events','بازگشت به تغییرات',pg=number)])
         c=(batch.supplier_comparisons or {}).get(str(e.item.link_id) if e.item_id else f'e:{e.pk}')
-        return packet([f'<b>{name(e,100,alert=alerts)}</b>',NAMES.get(e.source,e.source),
+        return card([f'<b>{name(e,100,alert=alerts)}</b>',NAMES.get(e.source,e.source),
                        'شناسهٔ منبع: '+escape(e.external_id),'',delta_amount(e,alert=alerts),
-                       *(['','<b>مقایسه هنگام بستن گزارش</b>',*comparison_lines(c)] if c else [])],keys)
+                       *(['','<b>مقایسه هنگام بستن گزارش</b>',*comparison_lines(c)] if c else [])],keys,e.item_id or 0)
     page=Paginator(events,PER_PAGE).get_page(number)
     lines=[f'<b>تغییرات منبع · گزارش {money(batch.pk)}</b>',overview(batch,alerts=alerts),f'صفحهٔ {money(page.number)} از {money(page.paginator.num_pages)}','']
     choices=[]
     for n,e in enumerate(page,page.start_index()):
         title=changed_title(e,alert=alerts)
         lines.append(f'{money(n)}. {name(e,54,alert=alerts)} · {title if len(title)<=95 else title[:94]+"…"}')
-        choices.append(button(batch,'event',money(n),page=page.number,item=e.pk))
+        choices.append(nav('event',money(n),pg=page.number,idx=e.pk))
     keys=[choices] if choices else []
-    nav=[]
-    if page.has_previous():nav.append(button(batch,'events','صفحهٔ قبل',page=page.number-1))
-    if page.has_next():nav.append(button(batch,'events','صفحهٔ بعد',page=page.number+1))
-    if nav:keys.append(nav)
-    return packet(lines,[*keys,[button(batch,'home','خلاصهٔ گزارش')]])
+    pages=[]
+    if page.has_previous():pages.append(nav('events','صفحهٔ قبل',pg=page.number-1))
+    if page.has_next():pages.append(nav('events','صفحهٔ بعد',pg=page.number+1))
+    if pages:keys.append(pages)
+    if archive:keys.extend([[web(batch)],[{'text':'فهرست گزارش‌ها','callback_data':'cd:0:1:0'}]])
+    else:keys.append([button(batch,'home','خلاصهٔ گزارش')])
+    return card(lines,keys)
 
 
 def requested_changes(user,data):
@@ -252,24 +294,13 @@ def requested_changes(user,data):
         nav=[]
         if p.has_previous():nav.append({'text':'صفحهٔ قبل','callback_data':f'cd:0:{p.previous_page_number()}:0'})
         if p.has_next():nav.append({'text':'صفحهٔ بعد','callback_data':f'cd:0:{p.next_page_number()}:0'})
-        return packet(['<b>گزارش‌های منبع</b>', 'یک گزارش را برای دیدن تغییرات باز کنید.' if keys else 'هنوز گزارشی آماده نیست.'],
+        return packet(['<b>بایگانی گزارش‌های منبع</b>', 'گزارش را باز کنید؛ برای قیمت‌های قابل تأیید، راه بازگشت به پیام اصلی نشان داده می‌شود.' if keys else 'هنوز گزارشی آماده نیست.'],
                       [*keys,*([nav] if nav else []),[{'text':'پنل ربات','callback_data':'apanel_main'}]])
     b=batches.filter(pk=pk).first()
     if not b:raise BusinessError('این گزارش دیگر در دسترس نیست.')
-    listing={'text':'فهرست گزارش‌ها','callback_data':'cd:0:1:0'}
-    def open_report(item=0):
-        return {'text':'مقایسه و تصمیم‌گیری در پنل','url':batch_url(pk,query={'item':item} if item else None)}
-    if not b.catalog_sources and not b.changes.exists():return packet([f'گزارش {money(pk)}','این گزارش تغییر ثبت‌شده‌ای در فهرست منبع ندارد.'],[[open_report()],[listing]])
-    card=change_cards(b,page,target)
-    for buttons in card['reply_markup']['inline_keyboard']:
-        for j,v in enumerate(buttons):
-            if 'callback_data' not in v:continue
-            _,_,pg,verb,idx=v['callback_data'].split(':')
-            if verb=='detaila':buttons[j]=open_report(int(idx))
-            elif verb=='home':buttons[j]=listing
-            else:v['callback_data']=f'cd:{pk}:{pg}:{idx}'
-    if not target:card['reply_markup']['inline_keyboard'].insert(-1,[open_report()])
-    return card
+    return change_cards(b,page,target,archive_user=user)
+
+
 def detail_card(batch,pk,page,pending,*,notice=''):
     item=batch.items.select_related('link').annotate(merchant_matches=merchant_still_matches()).filter(pk=pk).first()
     if not item:raise BusinessError('محصول در این گزارش نیست.')
@@ -281,6 +312,9 @@ def detail_card(batch,pk,page,pending,*,notice=''):
     if i.units:lines.append(f'مبنای قیمت: هر {money(i.units)} عدد')
     if i.feed_units and i.feed_units!=i.units:lines.append(f'تعداد اعلام‌شدهٔ منبع: {money(i.feed_units)}')
     lines+=[i.current_label]
+    stale_price=i.status=='pending' and not i.editable and i.decision not in ('applied','rejected')
+    if stale_price:
+        lines.append('این قیمت دیگر قابل تأیید نیست. برای دیدن قیمت فعلی، گزارش تازه‌تر را باز کنید.')
     if notice:lines+=['',notice]
     before=f' · هر {money(i.before_units)} عدد' if i.before_units and i.before_units!=i.units else ''
     if i.sale_before is not None and not i.before_units:before=' · مبنای فروش ثبت نشده'
@@ -307,6 +341,8 @@ def detail_card(batch,pk,page,pending,*,notice=''):
     if batch.kind!='recheck':
         keys.append([button(batch,'pending' if pending else 'items','فهرست محصولات',page=page),
                      button(batch,'home','خلاصهٔ گزارش')])
+    if stale_price:
+        keys.append([{'text':'گزارش‌های تازه','callback_data':'cd:0:1:0'}])
     return packet(lines,keys)
 
 
@@ -361,23 +397,44 @@ def pack_card(batch,pk,action,user):
     return packet(lines+['','تعداد مبنای قیمت را برای پیش‌نمایش انتخاب کن:'],[*keys,back])
 
 
+def sent_receipts(pk,user):
+    return OrderDelivery.objects.filter(operation__topic='price_review',operation__reference=str(pk),
+                                        recipient=user,state='sent',message_id__gt=0)
+
+
+def original_receipts(batch,user):
+    binding=batch.reply_binding
+    if binding is None:return sent_receipts(batch.pk,user)
+    if (batch.kind!='recheck' or not isinstance(binding,dict) or binding.get('recipient')!=user or
+            not all(type(binding.get(k)) is int and binding[k]>0 for k in ('root','message'))):
+        return OrderDelivery.objects.none()
+    return sent_receipts(binding['root'],user).filter(message_id=binding['message'])
+
+
+def locate_review(user,chat,kind,data):
+    """Resolve archive navigation to a read operation on the actual delivery, never a write."""
+    m=ORIGINAL.fullmatch(data or '')
+    if not m or kind!='private' or user!=chat or user not in subscribers('price_review'):raise PermissionDenied
+    batch=PriceReviewBatch.objects.filter(pk=int(m[1]),ready=True).exclude(kind='refresh').first()
+    if not batch:raise BusinessError('این گزارش دیگر در بایگانی نیست.')
+    mid=original_receipts(batch,user).order_by('-pk').values_list('message_id',flat=True).first()
+    if not mid:raise PermissionDenied
+    status,ids=review_entry(batch,int(m[2]) or None)
+    if not ids:raise BusinessError(status)
+    return mid,review_button(batch,ids)['callback_data']
+
+
 def telegram_action(user_id,chat_id,chat_type,message_id,data):
     match=CALLBACK.fullmatch(data or '')
     if not match or chat_type!='private' or user_id!=chat_id or user_id not in subscribers('price_review'):raise PermissionDenied
     raw_pk,raw_page,action,raw_target=match.groups()
     batch=PriceReviewBatch.objects.filter(pk=int(raw_pk),ready=True).first()
     if not batch:
-        if OrderDelivery.objects.filter(operation__topic='price_review',operation__reference=raw_pk,recipient=user_id,
-                                        state='sent',message_id=message_id).exists():
+        if sent_receipts(raw_pk,user_id).filter(message_id=message_id).exists():
             return packet(['این گزارش دیگر در بایگانی نیست.'],[[{'text':'گزارش‌های منبع','callback_data':'cd:0:1:0'}]])
         raise PermissionDenied
-    root=batch.pk
-    if batch.reply_binding:
-        b=batch.reply_binding
-        if batch.kind!='recheck' or (b['recipient'],b['message'])!=(user_id,message_id):raise PermissionDenied
-        root=b['root']
-    if not OrderDelivery.objects.filter(operation__topic='price_review',operation__reference=str(root),recipient=user_id,
-                                        state='sent',message_id=message_id).exists():raise PermissionDenied
+    if not original_receipts(batch,user_id).filter(message_id=message_id).exists():raise PermissionDenied
+    root=batch.pk if batch.reply_binding is None else batch.reply_binding['root']
     page=int(raw_page);target=int(raw_target)
     item_action=action.startswith(('approve','reject','recheck','detail','u')) or action in ('one','basis','event')
     if item_action!=bool(target):raise PermissionDenied
@@ -395,7 +452,8 @@ def telegram_action(user_id,chat_id,chat_type,message_id,data):
                       [[button(batch,'all','بله، تأیید همه')],[button(batch,'home','بازگشت')]])
     if action=='all':
         n,s=decide(batch.pk,telegram_id=user_id)
-        return digest(batch, f'تأیید شد: {fa_number(n)} · قدیمی یا متعارض: {fa_number(s)}')
+        notice=f'تأیید شد: {fa_number(n)} · قدیمی یا متعارض: {fa_number(s)}'
+        return {**digest(batch,notice),'decision_notice':notice}
     if action.startswith(('approve','reject','recheck')):
         i=batch.items.filter(pk=target).first()
         if not i:raise PermissionDenied
@@ -404,6 +462,7 @@ def telegram_action(user_id,chat_id,chat_type,message_id,data):
         rejecting=action.startswith('reject')
         n,_=decide(batch.pk,item_pk=i.pk,telegram_id=user_id,reject=rejecting)
         notice='پیشنهاد رد شد. قیمت فروش تغییر نکرد.' if rejecting else 'قیمت پیشنهادی تأیید شد.'
-        return detail_card(batch,i.pk,page,action[-1]!='a',notice=notice if n else 'این پیشنهاد قبلاً بررسی شده یا دیگر معتبر نیست.')
+        if not n:notice='این پیشنهاد قبلاً بررسی شده یا دیگر معتبر نیست.'
+        return {**detail_card(batch,i.pk,page,action[-1]!='a',notice=notice),'decision_notice':notice}
     if action=='home':return digest(batch)
     return index(batch,page,action=='pending')  # includes legacy 'page'

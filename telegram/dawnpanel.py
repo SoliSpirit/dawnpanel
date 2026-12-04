@@ -13,6 +13,7 @@ import secrets
 import asyncio
 import integration
 from portal.customer_copy import customer_text
+from portal.telegram_review_handler import REPORT_CALLBACK,report_callback
 import re
 import json
 from pathlib import Path
@@ -11969,8 +11970,6 @@ async def publication_callback(update: Update,context: ContextTypes.DEFAULT_TYPE
     except Exception:
         await query.answer('پیام‌رسان محصول را انتخاب و دوباره تلاش کنید.',show_alert=True)
 
-_busy_price_messages=set()
-
 async def merchant_confirm_callback(update,context):
     q=update.callback_query;chat=update.effective_chat;uid=update.effective_user.id
     state=context.user_data.get('merchant_confirm')
@@ -11987,22 +11986,6 @@ async def merchant_confirm_callback(update,context):
         except integration.BusinessError as exc:text=str(exc)
     await q.edit_message_text(text,reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('مشخصات محصول',callback_data=f'aproductdetail_{pk}')]]))
 
-async def catalog_changes_callback(update,context):
-    q=update.callback_query;uid=update.effective_user.id;chat=update.effective_chat
-    if not (uid in ADMIN_IDS and chat and chat.type=='private' and chat.id==uid and q.message):
-        await q.answer('فقط در گفتگوی خصوصی مدیر.',show_alert=True);return
-    await q.answer()
-    try:
-        if m:=re.fullmatch(r'sc:([1-9][0-9]{0,15})',q.data):
-            payload=await asyncio.to_thread(integration.catalog_suppliers,int(m[1]),uid,chat.id,chat.type)
-        else:payload=await asyncio.to_thread(integration.catalog_changes_view,uid,q.data)
-    except Exception:
-        await q.message.reply_text('این گزارش در دسترس نیست. از پنل، فهرست گزارش‌ها را دوباره باز کنید.');return
-    kb=InlineKeyboardMarkup([[InlineKeyboardButton(**b) for b in row] for row in payload['reply_markup']['inline_keyboard']])
-    try:await q.edit_message_text(payload['text'],reply_markup=kb,parse_mode='HTML',disable_web_page_preview=True)
-    except BadRequest as exc:
-        if 'not modified' not in str(exc).lower():raise
-
 async def catalog_pack_callback(update,context):
     q=update.callback_query;chat=update.effective_chat;uid=update.effective_user.id
     match=re.fullmatch(r'pc:([1-9][0-9]{0,15}):([1-9][0-9]{0,8}):([0-9a-f]{20})',q.data or '')
@@ -12015,26 +11998,6 @@ async def catalog_pack_callback(update,context):
         text=f"مبنای {d['name']}: {d['pack']:,} تومان برای هر {d['units']:,} عدد."
     except integration.BusinessError as exc:text=str(exc)
     await q.edit_message_text(text,reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('مشخصات محصول',callback_data=f'aproductdetail_{pk}')]]))
-
-async def price_review_callback(update,context):
-    query=update.callback_query;chat=update.effective_chat
-    if not chat or not query.message or chat.type!='private' or chat.id!=update.effective_user.id or chat.id not in ADMIN_IDS:
-        await query.answer('این عملیات مخصوص گفتگوی خصوصی مدیر است.',show_alert=True);return
-    key=(chat.id,query.message.message_id)
-    if key in _busy_price_messages:
-        await query.answer('درخواست قبلی همین پیام در حال انجام است.');return
-    _busy_price_messages.add(key)
-    try:
-        await query.answer('در حال بررسی قیمت منبع…' if ':recheck' in (query.data or '') else None)
-        try:payload=await asyncio.to_thread(integration.review_callback,chat.id,chat.id,chat.type,query.message.message_id,query.data)
-        except Exception:
-            await query.message.reply_text('پاسخ این درخواست در دسترس نیست. وضعیت پیشنهاد را در گزارش جاری ببینید.');return
-        kb=payload.get('reply_markup',{}).get('inline_keyboard',[])
-        try:await query.edit_message_text(payload['text'],parse_mode=payload.get('parse_mode'),disable_web_page_preview=True,reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(**x) for x in row] for row in kb]))
-        except BadRequest as exc:
-            if 'not modified' not in str(exc).lower():raise
-    finally:_busy_price_messages.discard(key)
-
 
 async def backup_group_id(update,context):
     chat=update.effective_chat
@@ -12059,10 +12022,9 @@ def main():
 
     # ترتیب handlerها خیلی مهمه!
     app.add_handler(TypeHandler(Update, track_user_activity), group=-1)
-    app.add_handler(CallbackQueryHandler(price_review_callback,pattern=r'^pr:',block=False))
+    app.add_handler(CallbackQueryHandler(report_callback,pattern=REPORT_CALLBACK,block=False))
     app.add_handler(CallbackQueryHandler(catalog_pack_callback,pattern=r'^pc:'))
     app.add_handler(CallbackQueryHandler(merchant_confirm_callback,pattern=r'^m[cx]:[0-9a-f]{16}$'))
-    app.add_handler(CallbackQueryHandler(catalog_changes_callback,pattern=r'^(?:cd:|sc:[1-9][0-9]{0,15}$)'))
     app.add_handler(CommandHandler('backup_id',backup_group_id))
     # TypeHandler بالا همه Updateها را پوشش می‌دهد؛ بنابراین پیام‌های معمولی، /start،
     # Reply Keyboard و Inline/Callback همگی last_activity_at را به‌روزرسانی می‌کنند.

@@ -124,6 +124,14 @@ A recheck fetches only that supplier, observes only the chosen mapping and queue
 a new one-product report with its own message-bound controls. Bulk approval
 still has an explicit confirmation. Superseded observations,
 changed products and proposals older than 24 hours cannot overwrite newer prices.
+A scheduled delivery-time-only edit is still reported, but leaves an otherwise
+current price proposal on its original timestamp. It cannot extend its lifetime.
+The digest and change detail say whether a price needs approval. In the private
+alert choose **بررسی و تأیید قیمت → تأیید همین پیشنهاد**. From the read-only
+`/panel` → **تغییرات منابع**, **باز کردن پیام اصلی برای تأیید** restores the
+review in the subscriber's own delivered message; tap the reply header to reach it.
+If Telegram can't display a recorded decision, the bot reports the result separately
+with a staff link. It doesn't copy decision buttons or retry the price write.
 «صفحهٔ منبع» opens the supplier's current public product or service page beside the
 observed price, in the current-price editor and on the Telegram detail card.
 The emailed CSV includes a per-row supplier URL.

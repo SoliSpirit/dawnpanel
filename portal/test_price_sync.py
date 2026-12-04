@@ -115,6 +115,108 @@ class PriceSyncTests(TransactionTestCase):
         with patch('portal.price_sync.fetch_catalogue',return_value=self.rows):
             return sync_source('premstore',due_only=True)
 
+    def _report_client(self):
+        """Real PTB update parsing, handler and database; only the network is mocked."""
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from telegram import Bot,Update
+        from telegram.ext import CallbackQueryHandler
+        from .telegram_review_handler import REPORT_CALLBACK,report_callback
+        bot=Mock(spec=Bot)
+        handler=CallbackQueryHandler(report_callback,pattern=REPORT_CALLBACK,block=False)
+        def tap(data,mid,uid=71,kind='private'):
+            chat=uid if kind=='private' else -100001
+            u=Update.de_json({'update_id':5,'callback_query':{'id':'tap','chat_instance':'test','data':data,
+                'from':{'id':uid,'first_name':'Admin','is_bot':False},
+                'message':{'chat':{'id':chat,'type':kind},'message_id':mid,'date':100,'text':'report'}}},bot)
+            match=handler.check_update(u);self.assertTrue(match)
+            asyncio.run(handler.handle_update(u,None,match,SimpleNamespace(bot=bot)))
+        return bot,tap
+
+    @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71]}})
+    def test_delivery_time_change_keeps_original_price_tap_and_transport_failure_never_replays_it(self):
+        from telegram.error import BadRequest,TimedOut
+        from .models import Audit,OrderDelivery,PriceReviewBatch,ProductSaleOverride,ProductTax
+        from .telegram_reviews import telegram_digest
+        ProductSaleOverride.objects.create(product=self.product,amount=1450,units=1)
+        ProductTax.objects.create(product=self.product,percent=9)
+        self.rows[0].update(name='Same plan',price=1000,public_details={'eta':'2 days'});self.fetch()
+        self.rows[0]['price']=1100
+        b=PriceReviewBatch.objects.get(pk=self._due()['review_batch']);i=b.items.get()
+        OrderDelivery.objects.filter(operation__reference=b.pk,recipient=71).update(state='sent',message_id=33)
+        keys=telegram_digest(b.pk)['reply_markup']['inline_keyboard']
+        self.assertIn('بررسی و تأیید',keys[0][0]['text'])
+        event=next(k['callback_data'] for row in keys for k in row if ':event:' in k.get('callback_data',''))
+        bot,tap=self._report_client();tap(event,33)
+        def rendered():return bot.edit_message_text.await_args.kwargs['reply_markup'].inline_keyboard
+        entry=rendered()[0][0].callback_data
+        self.assertEqual(entry,f'pr:{b.pk}:1:detailp:{i.pk}')
+        self.rows[0]['public_details']={'eta':'3 days'}
+        info=PriceReviewBatch.objects.get(pk=self._due()['review_batch'])
+        self.assertEqual(info.changes.get().delta,{'fields':{'eta':['2 days','3 days']}})
+        self.assertEqual(info.items.get().observed_at,i.observed_at)
+        digest=telegram_digest(info.pk)
+        self.assertIn('اطلاع‌رسانی',digest['text']);self.assertNotIn(':detailp:',str(digest))
+        tap(entry,33);approve=rendered()[0][0].callback_data
+        self.assertEqual(approve,f'pr:{b.pk}:1:approvep:{i.pk}')
+        self.assertIn('۱٬۴۵۰',bot.edit_message_text.await_args.kwargs['text'])
+        self.assertFalse(Audit.objects.filter(action='source.price.apply').exists())
+        bot.answer_callback_query.side_effect=BadRequest('Query is too old test-private-token')
+        bot.edit_message_text.side_effect=TimedOut('test-private-token')
+        with self.assertLogs('dawnpanel.reviews',level='WARNING') as logs:tap(approve,33)
+        log=' '.join(logs.output);self.assertIn('ack failed',log);self.assertIn('edit failed',log)
+        self.assertNotIn('test-private-token',log)
+        fallback=bot.send_message.await_args.kwargs
+        self.assertIn('تأیید شد',fallback['text']);self.assertEqual(fallback['chat_id'],71)
+        self.assertTrue(all(k.url and not k.callback_data for row in fallback['reply_markup'].inline_keyboard for k in row))
+        bot.answer_callback_query.side_effect=bot.edit_message_text.side_effect=None
+        tap(approve,33);i.refresh_from_db();self.product.refresh_from_db()
+        self.assertIn('قبلاً بررسی',bot.edit_message_text.await_args.kwargs['text'])
+        self.assertEqual((self.product.price,self.product.fixed_sale,self.product.tax_percent,i.decision),(1100,1450,9,'applied'))
+        self.assertEqual(Audit.objects.filter(action='source.price.apply').count(),1)
+
+    @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71,81]}})
+    def test_archive_locates_only_a_subscribers_sent_original_never_grants_new_approval_controls(self):
+        from .models import Audit,NoticePreference,OrderDelivery,PriceReviewBatch
+        from .telegram_reviews import telegram_digest
+        b=PriceReviewBatch.objects.get(pk=self.fetch()['review_batch']);i=b.items.get()
+        d=OrderDelivery.objects.get(operation__reference=b.pk,recipient=71)
+        archive=f'cd:{b.pk}:1:{b.changes.get().pk}'
+        bot,tap=self._report_client()
+        def markup():return bot.edit_message_text.await_args.kwargs['reply_markup'].inline_keyboard
+        tap(archive,98)
+        self.assertNotIn('cr:',str(markup()))
+        d.state='sent';d.message_id=33;d.save()
+        tap(archive,98);jump=markup()[0][0].callback_data
+        self.assertIn('فقط‌خواندنی',bot.edit_message_text.await_args.kwargs['text'])
+        self.assertEqual(jump,f'cr:{b.pk}:{i.pk}');self.assertNotIn('pr:',str(markup()))
+        tap(archive,98,uid=81);self.assertNotIn('cr:',str(markup()))
+        tap(jump,98)
+        self.assertEqual(bot.edit_message_text.await_args.kwargs['message_id'],33)
+        approve=markup()[0][0].callback_data;self.assertIn(':approvep:',approve)
+        pointer=bot.send_message.await_args.kwargs
+        self.assertEqual((pointer['chat_id'],pointer['reply_parameters'].message_id,pointer['reply_parameters'].allow_sending_without_reply),(71,33,False))
+        self.assertNotIn('reply_markup',pointer)
+        self.assertEqual(Audit.objects.filter(action='source.price.apply').count(),0)
+        bot.edit_message_text.reset_mock()
+        muted=NoticePreference.objects.create(recipient=71,enabled=[])
+        for data,mid,uid in ((jump,98,71),(approve,33,71),(jump,98,81)):
+            tap(data,mid,uid=uid);bot.edit_message_text.assert_not_awaited()
+        muted.delete()
+        tap(approve,98);tap(approve,99);tap(approve,33,kind='group')
+        bot.edit_message_text.assert_not_awaited()
+        self.product.refresh_from_db();self.assertEqual(self.product.price,1000)
+        # A newer quote while the archive/approval card is open must not be substituted.
+        self.rows[0]['price']=1200
+        newer=PriceReviewBatch.objects.get(pk=self._due()['review_batch'])
+        tap(jump,98);bot.edit_message_text.assert_not_awaited()
+        self.assertIn('دیگر معتبر نیست',bot.send_message.await_args.kwargs['text'])
+        tap(approve,33)
+        self.assertNotIn(':approve',str(markup()));self.assertFalse(Audit.objects.filter(action='source.price.apply').exists())
+        self.assertIn('قابل تأیید نیست',bot.edit_message_text.await_args.kwargs['text'])
+        self.assertIn('قیمت برای تأیید',telegram_digest(newer.pk)['text'])
+
     @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71,72]}})
     def test_mixed_report_only_pushes_and_can_bulk_approve_new_quote_not_unrelated_pending(self):
         import csv,io
@@ -331,7 +433,7 @@ class PriceSyncTests(TransactionTestCase):
     @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71,81]}})
     def test_quiet_private_recheck_edits_the_message_and_only_the_requester_can_act_on_it(self):
         from .models import PriceReviewBatch,OrderDelivery,OperationNotice
-        from .telegram_reviews import telegram_action
+        from .telegram_reviews import locate_review,telegram_action
         from django.core.exceptions import PermissionDenied
         b=PriceReviewBatch.objects.get(pk=self.fetch()['review_batch']);i=b.items.get()
         OrderDelivery.objects.filter(operation__reference=str(b.pk)).update(state='sent',message_id=45)
@@ -340,6 +442,10 @@ class PriceSyncTests(TransactionTestCase):
         self.assertIn('منبع تغییری نکرده است',card['text'])
         self.assertEqual(OperationNotice.objects.filter(topic='price_review').count(),1)
         cb=next(k['callback_data'] for row in card['reply_markup']['inline_keyboard'] for k in row if ':approve' in k.get('callback_data',''))
+        reply=PriceReviewBatch.objects.get(kind='recheck')
+        jump=f'cr:{reply.pk}:{reply.items.get().pk}'
+        self.assertEqual(locate_review(71,71,'private',jump),(45,f'pr:{reply.pk}:1:detailp:{reply.items.get().pk}'))
+        with self.assertRaises(PermissionDenied):locate_review(81,81,'private',jump)
         for args in [(81,81,'private',45),(71,71,'private',46),(71,-100,'supergroup',45)]:
             with self.assertRaises(PermissionDenied):telegram_action(*args,cb)
         self.assertIn('تأیید شد',telegram_action(71,71,'private',45,cb)['text'])

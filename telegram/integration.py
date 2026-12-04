@@ -25,12 +25,6 @@ def lottery_notice(update_id,winner,amount):
     finally:close_old_connections()
 
 
-def review_callback(*args):
-    from portal.telegram_reviews import telegram_action
-    try:return telegram_action(*args)
-    finally:close_old_connections()
-
-
 def catalog_pack(product_id,units,user_id,proof=None):
     from portal.pack_basis import pack_change
     try:return pack_change(product_id,units,telegram_id=user_id,proof=proof)
@@ -40,18 +34,6 @@ def catalog_pack(product_id,units,user_id,proof=None):
 def catalog_edit(pk,field,uid,**kwargs):
     from portal.merchant_catalog import merchant_edit
     try:return merchant_edit(pk,field,telegram_id=uid,**kwargs)
-    finally:close_old_connections()
-
-
-def catalog_changes_view(user,raw):
-    from portal.telegram_reviews import requested_changes
-    try:return requested_changes(user,raw)
-    finally:close_old_connections()
-
-
-def catalog_suppliers(pk,uid,chat,kind):
-    from portal.telegram_reviews import current_suppliers
-    try:return current_suppliers(pk,uid,chat,kind)
     finally:close_old_connections()
 
 

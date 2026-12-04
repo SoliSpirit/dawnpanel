@@ -190,6 +190,11 @@ def sync_source(source, *, due_only=False, actor=None, link_ids=None, deadline=N
                     if l.review_status=='missing' or targeted:recent.setdefault(l.external_id,mapped_entry(l))
             changes=plan_changes(keys,current,prior,recent,first=snapshot is None,full=not targeted)
             changed_keys={c[0] for c in changes if c[-1]}
+            # A delivery-time edit is reportable, but is not a new price observation.
+            # Keep the original receipt usable only for the same still-fresh terms.
+            # Be conservative about lifecycle changes and intermediate targeted quotes.
+            eta_only={key for key,_,_,_,kind,delta,notice in changes if notice=='change' and kind=='edited'
+                      and delta.keys()=={'fields'} and delta['fields'].keys()=={'eta'}}
             if not targeted:
                 if (due_only and snapshot and not changes and all(observation_current(link,indexed.get(link.external_id),
                         products.get(link.product_id),observed) for link in links)):
@@ -207,7 +212,8 @@ def sync_source(source, *, due_only=False, actor=None, link_ids=None, deadline=N
                 units=(link.pack_override or feed_units) if row else None
                 # An unrelated change in the same feed must not retire the
                 # still-fresh approval button on an earlier changed product.
-                stamp=link.observed_at if (due_only and link.external_id not in changed_keys and
+                stamp=link.observed_at if (due_only and (link.external_id not in changed_keys or
+                    link.review_status=='pending' and link.external_id in eta_only) and
                     observation_current(link,row,product,observed)) else observed
                 link.proposed_price = None
                 link.observed_at=stamp;link.updated_at=observed
