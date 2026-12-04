@@ -2,10 +2,19 @@
 {% block content %}
 <section class="wrap auth-layout">
   <div class="auth-intro"><span class="eyebrow">به دان پنل خوش آمدید</span><h1>همه چیز،<br>در حساب شما.</h1><p>کیف پول، سفارش‌ها و پشتیبانی؛<br>یک‌جا و در دسترس.</p><div class="auth-lines"><span>◈ دسترسی با شماره موبایل</span><span>◎ ثبت و پیگیری سفارش</span><span>✳ گفت‌وگو با پشتیبانی</span></div></div>
-  <div class="panel auth-panel"><span class="chip">ورود با کد یک‌بارمصرف</span><h2>{{ title }}</h2><p class="muted">{{ subtitle }}</p>
+  <div class="panel auth-panel"><span class="chip">{% if registering %}شمارهٔ منتهی به <bdi dir="ltr">{{ phone_suffix }}</bdi> تأیید شد{% else %}ورود با کد یک‌بارمصرف{% endif %}</span><h2>{{ title }}</h2><p class="muted">{{ subtitle }}</p>
     {% if returning_to_order %}<p class="notice">بعد از ورود به پلن انتخابی برمی‌گردی؛ هنوز سفارشی ثبت نشده است.</p>{% endif %}
+    {% if registering %}
+    <form method="post" class="profile-form">{% csrf_token %}<input type="hidden" name="registration_key" value="{{ registration_key }}">
+      {{ form.non_field_errors }}
+      <div class="profile-fields">{% for field in form %}<div class="profile-field">{{ field.label_tag }}{{ field }}{{ field.errors }}{% if field.help_text %}<small id="{{ field.auto_id }}_helptext">{{ field.help_text }}</small>{% endif %}</div>{% endfor %}</div>
+      <p class="profile-note">کد ملی رمزگذاری می‌شود و در پروفایل دوباره نمایش داده نمی‌شود. ثبت این اطلاعات به معنی احراز هویت رسمی نیست.</p>
+      <button class="button full" type="submit">{{ button }}</button></form>
+    <a class="text-link spaced" href="{% url 'login' %}?change=1">تغییر شمارهٔ موبایل</a>
+    {% else %}
     <form method="post">{% csrf_token %}{{ form.as_p }}<button class="button full" type="submit">{{ button }} ←</button></form>
     {% if verify %}<a class="text-link spaced" href="/login/">تغییر شماره یا دریافت کد جدید</a>{% endif %}
+    {% endif %}
     <p class="tiny muted">با ورود به سایت، <a href="/terms/">قوانین</a> و <a href="/privacy/">حریم خصوصی</a> را می‌پذیرید.</p>
   </div>
 </section>

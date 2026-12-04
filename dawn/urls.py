@@ -11,6 +11,7 @@ from django.conf.urls.static import static
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
 urlpatterns.insert(0,path('go/<slug:code>/',v.campaign,name='campaign'))
+urlpatterns.insert(0,path('login/register/',v.register,name='register'))
 urlpatterns.insert(0,re_path(r'^rates/?$',v.removed_page))
 urlpatterns.insert(0,path('services/category/<slug:section_key>/',v.catalog_section,name='catalog_section'))
 urlpatterns.insert(0,path('services/plans/<int:pk>/',v.family_plans,name='family_plans'))

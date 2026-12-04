@@ -14,7 +14,7 @@ from django.core.paginator import InvalidPage,Paginator
 from django.db.models import F,Q,Sum
 from django.db import transaction
 from django.views.decorators.http import require_POST,require_GET,require_http_methods
-from django.views.decorators.debug import sensitive_post_parameters
+from django.views.decorators.debug import sensitive_post_parameters,sensitive_variables
 from django.views.decorators.cache import never_cache
 from django.utils import timezone
 from .models import *
@@ -29,6 +29,7 @@ from .templatetags.storefront import family_cover
 from .site_issues import report_dependency
 
 ORDER_DRAFT_AGE = timedelta(minutes=20)
+REGISTRATION_AGE = timedelta(minutes=15)
 
 @never_cache
 def removed_page(request):
@@ -284,16 +285,19 @@ def sign_in(request):
     destination=local_return_path(request.GET.get('next'))
     if request.user.is_authenticated: return redirect(destination or 'dashboard')
     if destination: request.session['login_return']=destination
+    if request.method in ('GET','HEAD') and pending_registration(request) and request.GET.get('change')!='1':
+        return redirect('register')
     if not request.session.session_key: request.session.create()
     form=PhoneForm(request.POST or None)
     if request.method=='POST' and form.is_valid():
         try:
             otp=request_otp(form.cleaned_data['phone'],request.session.session_key,request.META.get('REMOTE_ADDR',''))
+            request.session.pop('registration',None)
             request.session['otp_id']=str(otp.pk);request.session['otp_phone']=otp.phone
             return redirect('verify')
         except BusinessError as e:
             report_dependency(request,e);form.add_error(None,str(e))
-    return render(request,'auth.html',{'form':form,'title':'ورود یا ثبت‌نام','subtitle':'با شماره موبایل خود وارد شوید. رمز یک‌بارمصرف برای شما پیامک می‌شود.','button':'دریافت کد ورود',
+    return render(request,'auth.html',{'form':form,'title':'ورود یا ثبت‌نام','subtitle':'کد ورود را برایتان پیامک می‌کنیم. برای حساب جدید، بعد از تأیید شماره، نام، نام خانوادگی، کد ملی و تاریخ تولد شمسی را وارد کنید.','button':'دریافت کد ورود',
         'returning_to_order':bool(request.session.get('order_draft'))})
 
 @require_GET
@@ -306,13 +310,33 @@ def campaign(request,code):
     response['X-Robots-Tag']='noindex, nofollow'
     return response
 
+def pending_registration(request):
+    grant=request.session.get('registration')
+    if grant and 0<=timezone.now().timestamp()-grant['at']<REGISTRATION_AGE.total_seconds():return grant
+    request.session.pop('registration',None)
+
+
+@sensitive_variables()
+def finish_login(request,phone,*,identity=None):
+    attribution=request.session.get('campaign')
+    campaign_id=attribution['id'] if attribution and 0<=timezone.now().timestamp()-attribution['at']<=30*86400 else None
+    user=login_account(phone,campaign_id=campaign_id,identity=identity)
+    login(request,user,backend='django.contrib.auth.backends.ModelBackend')
+    Audit.objects.create(actor=user,action='account.login')
+    request.session.pop('registration',None);request.session.pop('campaign',None)
+    # Keep a fixed deadline even when checkout or chat updates the session.
+    request.session.set_expiry(timezone.now()+timedelta(seconds=settings.SESSION_COOKIE_AGE))
+    destination=local_return_path(request.session.pop('login_return',''))
+    return redirect(destination or ('staff' if user.is_staff else 'dashboard'))
+
+
 @never_cache
 @sensitive_post_parameters('code')
 @require_http_methods(['GET','HEAD','POST'])
 def verify(request):
     if request.user.is_authenticated: return redirect('dashboard')
     otp_id=request.session.get('otp_id')
-    if not otp_id: return redirect('login')
+    if not otp_id: return redirect('register' if pending_registration(request) else 'login')
     form=CodeForm(request.POST or None)
     if request.method=='POST' and form.is_valid():
         code=form.cleaned_data['code']
@@ -320,21 +344,41 @@ def verify(request):
         else:
             phone=verify_otp(otp_id,code,request.session.session_key)
             if phone:
-                try:
-                    attribution=request.session.pop('campaign',None)
-                    campaign_id=attribution['id'] if attribution and 0<=timezone.now().timestamp()-attribution['at']<=30*86400 else None
-                    user=login_account(phone,campaign_id=campaign_id) if campaign_id else login_account(phone)
-                    login(request,user,backend='django.contrib.auth.backends.ModelBackend')
-                    Audit.objects.create(actor=user,action='account.login')
-                    # Keep a fixed deadline even when checkout or chat updates the session.
-                    request.session.set_expiry(timezone.now()+timedelta(seconds=settings.SESSION_COOKIE_AGE))
-                    request.session.pop('otp_id',None);request.session.pop('otp_phone',None)
-                    destination=local_return_path(request.session.pop('login_return',''))
-                    return redirect(destination or ('staff' if user.is_staff else 'dashboard'))
+                request.session.pop('otp_id',None);request.session.pop('otp_phone',None)
+                try:return finish_login(request,phone)
+                except RegistrationRequired:
+                    request.session.cycle_key()
+                    request.session['registration']={'phone':phone,'at':timezone.now().timestamp(),'key':secrets.token_urlsafe(24)}
+                    return redirect('register')
                 except BusinessError as e: form.add_error(None,str(e))
             else: form.add_error(None,'کد اشتباه، منقضی یا مصرف شده است. پس از پنج تلاش، کد جدید بگیرید.')
     return render(request,'auth.html',{'form':form,'title':'تایید شماره موبایل','subtitle':'کد پیامک‌شده را وارد کنید. اعتبار کد پنج دقیقه است.','button':'تایید و ورود','verify':True,
         'returning_to_order':bool(request.session.get('order_draft'))})
+
+
+@never_cache
+@sensitive_post_parameters()
+@require_http_methods(['GET','HEAD','POST'])
+def register(request):
+    from .profile import RegistrationForm
+    if request.user.is_authenticated:return redirect('profile')
+    grant=pending_registration(request)
+    if not grant:
+        messages.info(request,'برای ثبت‌نام، ابتدا شمارهٔ موبایل خود را تأیید کنید.')
+        return redirect('login')
+    if request.method=='POST' and not secrets.compare_digest(request.POST.get('registration_key','').encode(),grant['key'].encode()):
+        messages.info(request,'فرم ثبت‌نام تغییر کرده است. شماره و مشخصات را دوباره بررسی کنید.')
+        return redirect('register')
+    form=RegistrationForm(request.POST if request.method=='POST' else None)
+    if request.method=='POST' and form.is_valid():
+        try:return finish_login(request,grant['phone'],identity=form.cleaned_data)
+        except BusinessError as e:
+            request.session.pop('registration',None);messages.error(request,str(e))
+            return redirect('login')
+    return render(request,'auth.html',{'form':form,'title':'تکمیل ثبت‌نام','subtitle':'برای ساخت پروفایل، هر چهار مورد را تکمیل کنید.',
+        'button':'ثبت‌نام و ادامه','registering':True,'registration_key':grant['key'],'phone_suffix':grant['phone'][-4:],
+        'returning_to_order':bool(request.session.get('order_draft')),'private_page':True})
+
 
 @require_POST
 def sign_out(request):
@@ -349,10 +393,10 @@ def dashboard(request):
     return render(request,'dashboard.html',{'wallet':wallet,'orders':orders[:5],'transactions':Ledger.objects.filter(user_id=a.legacy_id)[:6],'order_count':orders.count(),'pending_count':orders.filter(status__in=['pending','confirmed','approved','processing']).count(),'ticket_count':Ticket.objects.filter(user=request.user).exclude(status='closed').count(),'rank':MemberRank.objects.filter(min_spending__lte=wallet.total_purchases).last(),'title':'حساب کاربری'})
 
 @login_required
-@sensitive_post_parameters('national_code','birth_date')
+@sensitive_post_parameters()
 @require_http_methods(['GET','POST'])
 def profile(request):
-    from .profile import ProfileForm,profile_cipher
+    from .profile import ProfileForm,encrypt_national_code
     import jdatetime
     account=request.user.account
     initial={name:getattr(request.user,name) for name in ['first_name','last_name','email']}
@@ -366,7 +410,7 @@ def profile(request):
             request.user.save(update_fields=['first_name','last_name','email'])
             for field in ['birth_date','province','city']:setattr(account,field,form.cleaned_data[field])
             if form.cleaned_data['clear_national_code']:account.national_code_encrypted=''
-            elif form.cleaned_data['national_code']:account.national_code_encrypted=profile_cipher().encrypt(form.cleaned_data['national_code'].encode()).decode()
+            elif form.cleaned_data['national_code']:account.national_code_encrypted=encrypt_national_code(form.cleaned_data['national_code'])
             account.save(update_fields=['national_code_encrypted','birth_date','province','city'])
             name=request.user.get_full_name().strip()
             LegacyUser.objects.filter(pk=account.legacy_id).update(full_name=name[:255] or 'کاربر سایت')
@@ -503,7 +547,7 @@ def post(request,slug):
     return response
 
 def legal(request,page):
-    pages={'terms':('قوانین استفاده','پیش از سفارش، توضیحات، تعداد و مقصد را بررسی کنید. زمان انجام هر خدمت به شرایط همان محصول وابسته است. تضمینی درباره نتیجه تجاری یا رشد مخاطبان داده نمی‌شود. خدمات برای استفاده قانونی ارائه می‌شوند. در صورت لغو سفارش توسط پشتیبانی، وجه به کیف پول برمی‌گردد. برای اختلاف در پرداخت یا سفارش، از تیکت استفاده کنید.'),'privacy':('حریم خصوصی','شماره موبایل برای ورود و اتصال حساب استفاده می‌شود. نام، نام خانوادگی، ایمیل، تاریخ تولد، استان، شهر و کد ملی فقط در صورت تکمیل اختیاری پروفایل نگهداری می‌شوند. کد ملی رمز‌شده ذخیره می‌شود و ثبت آن به معنی احراز هویت رسمی نیست. می‌توانید کد ملی را از پروفایل حذف کنید. اطلاعات سفارش و پرداخت برای ارائه خدمات نگهداری می‌شوند. رمز یک‌بارمصرف سایت به‌صورت هش ذخیره می‌شود. دسترسی کارکنان براساس نقش محدود است. درخواست بررسی، اصلاح یا حذف اطلاعات را از طریق تیکت ثبت کنید.'),'about':('درباره دان پنل','دان پنل، فروشگاه اشتراک‌های هوش مصنوعی و خدمات روبیکا، ایتا و بله است. محصولات، موجودی و وضعیت سفارش‌ها در یک حساب مدیریت می‌شوند. پیش از ثبت سفارش، راهنمای محصول را بخوانید و در صورت نیاز با پشتیبانی تیکتی در ارتباط باشید.')}
+    pages={'terms':('قوانین استفاده','پیش از سفارش، توضیحات، تعداد و مقصد را بررسی کنید. زمان انجام هر خدمت به شرایط همان محصول وابسته است. تضمینی درباره نتیجه تجاری یا رشد مخاطبان داده نمی‌شود. خدمات برای استفاده قانونی ارائه می‌شوند. در صورت لغو سفارش توسط پشتیبانی، وجه به کیف پول برمی‌گردد. برای اختلاف در پرداخت یا سفارش، از تیکت استفاده کنید.'),'privacy':('حریم خصوصی','شمارهٔ موبایل برای ورود و اتصال حساب استفاده می‌شود. برای ساخت حساب جدید در سایت، پس از تأیید شماره، نام، نام خانوادگی، کد ملی و تاریخ تولد شمسی را برای پروفایل شما می‌گیریم. ایمیل، استان و شهر اختیاری‌اند. کد ملی رمزگذاری می‌شود و در پروفایل نمایش داده نمی‌شود؛ بررسی قالب آن به معنی احراز هویت رسمی نیست. می‌توانید مشخصات خود را در پروفایل ویرایش و کد ملی را حذف کنید. اطلاعات سفارش و پرداخت برای ارائهٔ خدمات نگهداری می‌شوند. رمز یک‌بارمصرف سایت به‌صورت هش ذخیره می‌شود. دسترسی کارکنان براساس نقش محدود است. درخواست بررسی، اصلاح یا حذف اطلاعات را از طریق تیکت ثبت کنید.'),'about':('درباره دان پنل','دان پنل، فروشگاه اشتراک‌های هوش مصنوعی و خدمات روبیکا، ایتا و بله است. محصولات، موجودی و وضعیت سفارش‌ها در یک حساب مدیریت می‌شوند. پیش از ثبت سفارش، راهنمای محصول را بخوانید و در صورت نیاز با پشتیبانی تیکتی در ارتباط باشید.')}
     if page not in pages: return HttpResponse(status=404)
     title,body=pages[page];return render(request,'legal.html',{'title':title,'body':body})
 

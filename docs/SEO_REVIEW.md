@@ -38,6 +38,8 @@ Scope: server-rendered home, catalog/AI, product, article and legal pages; priva
 - [Google canonical URLs](https://developers.google.com/search/docs/crawling-indexing/consolidate-duplicate-urls)
 - [Google product structured data](https://developers.google.com/search/docs/appearance/structured-data/product-snippet)
 
-## Optional profile data
+## Web signup and profile data
 
-Names and email use the account owner's Django user; Jalali date input converts to a real Gregorian date for storage, and province/city are optional. Iranian national-code checksum validates format only, not identity. The value is encrypted with Fernet using a separately generated private server key; it is not repopulated in HTML, exposed in admin lists, or written into audit values. Owners can replace/delete it. Private backups include a0600 key file; never publish it or discard it while encrypted records remain. Key rotation requires a planned decrypt/re-encrypt migration, not simply replacing the key.
+After a successful phone OTP, a new web customer has 15 minutes to submit first and last names, Iranian national code and Jalali birth date. The verified session is still anonymous until the account and profile are saved together. Returning web customers go straight to their destination; customers registering from a product resume the selected plan. Email, province and city remain optional in the account profile.
+
+Names use the account owner's Django user; Jalali date input converts to a Gregorian date for storage. The national-code checksum validates format only, not identity. The code is encrypted with Fernet using a separate private server key; it is not repopulated in HTML, exposed in admin lists or written into audit values. Owners can replace/delete it. Preserve the private key in protected backups; rotation requires a planned decrypt/re-encrypt migration.

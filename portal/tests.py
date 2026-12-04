@@ -1008,6 +1008,70 @@ class SecurityAndCommerceTests(TransactionTestCase):
         self.assertEqual(client.post('/account/profile/',{'first_name':'CSRF'}).status_code,403)
         self.assertEqual(Client().get('/account/profile/').status_code,302)
 
+    def _start_signup(self,client,phone):
+        session=client.session
+        otp=OTP.objects.create(phone=phone,code_hash=digest('123456'),session_hash=digest(session.session_key),
+                               expires_at=timezone.now()+timedelta(minutes=5))
+        session['otp_id']=str(otp.pk);session.save()
+        csrf=client.get('/login/verify/').cookies['csrftoken'].value
+        self.assertRedirects(client.post('/login/verify/',{'code':'۱۲۳۴۵۶','csrfmiddlewaretoken':csrf}),
+                             '/login/register/',fetch_redirect_response=False)
+        self.assertNotEqual(session.session_key,client.session.session_key)
+        self.assertNotIn('_auth_user_id',client.session)
+        return client.get('/login/register/')
+
+    def test_new_web_signup_is_private_and_atomic_before_resuming_a_purchase(self):
+        from .profile import profile_cipher
+        client=Client();phone='09120000003';url=self.product.get_absolute_url()
+        campaign=Campaign.objects.create(name='signup fixture',code='signup-fixture')
+        client.get('/go/signup-fixture/');client.post(url,{'quantity':20})
+        page=self._start_signup(client,phone);key=page.context['registration_key']
+        self.assertIn('no-store',page['Cache-Control']);self.assertIn('noindex',page['X-Robots-Tag'])
+        self.assertEqual(set(page.context['form'].fields),{'first_name','last_name','national_code','birth_date'})
+        self.assertRedirects(client.get('/account/'),'/login/?next=/account/',fetch_redirect_response=False)
+        data={'registration_key':key,'first_name':'سارا','last_name':'نمونه','national_code':'۰۱۲۳۴۵۶۷۸۹','birth_date':'۱۳۸۰۰۱۱۵'}
+        for field in ('first_name','last_name','national_code','birth_date'):
+            r=client.post('/login/register/',{**data,field:''})
+            self.assertFormError(r.context['form'],field,r.context['form'].fields[field].error_messages['required'])
+            self.assertNotContains(r,data['national_code'])
+        for field,bad in [('national_code','۱۱۱۱۱۱۱۱۱۱'),('birth_date','۱۴۰۰/۱۲/۳۰')]:
+            r=client.post('/login/register/',{**data,field:bad})
+            self.assertIn(field,r.context['form'].errors)
+        self.assertFalse(User.objects.filter(username=phone).exists())
+        self.assertFalse(LegacyUser.objects.filter(phone_number=phone).exists())
+        campaign.refresh_from_db();self.assertEqual(campaign.registrations,0)
+        self.assertRedirects(client.post('/login/register/',{**data,'phone':self.other.username,'is_staff':'1'}),url,fetch_redirect_response=False)
+        u=User.objects.get(username=phone);a=u.account
+        self.assertEqual((u.get_full_name(),u.is_staff,a.phone,a.birth_date.isoformat()),('سارا نمونه',False,phone,'2001-04-04'))
+        self.assertEqual(profile_cipher().decrypt(a.national_code_encrypted.encode()),b'0123456789')
+        self.assertEqual(client.get(url).context['form']['quantity'].value(),20)
+        self.assertNotIn('registration',client.session)
+        campaign.refresh_from_db();self.assertEqual(campaign.registrations,1)
+        self.assertEqual(Audit.objects.get(actor=u,action='account.register').details,{})
+        self.assertNotContains(client.get('/account/profile/'),'0123456789')
+
+    def test_signup_requires_the_current_verified_session_and_cannot_overwrite_an_account(self):
+        phone='09120000003';c=Client(enforce_csrf_checks=True)
+        legacy=LegacyUser.objects.create(user_id=303,phone_number=phone,is_verified=True,balance=5500,full_name='Telegram alias')
+        page=self._start_signup(c,phone);key=page.context['registration_key']
+        data={'registration_key':key,'first_name':'رضا','last_name':'نمونه','national_code':'0123456789','birth_date':'۱۳۸۰/۰۱/۱۵'}
+        self.assertRedirects(Client().post('/login/register/',data),'/login/',fetch_redirect_response=False)
+        self.assertEqual(c.post('/login/register/',data).status_code,403)
+        csrf=page.cookies['csrftoken'].value
+        self.assertRedirects(c.post('/login/register/',{**data,'registration_key':'obsolete','csrfmiddlewaretoken':csrf}),
+                             '/login/register/',fetch_redirect_response=False)
+        with patch('portal.views.timezone.now',return_value=timezone.now()+timedelta(minutes=16)):
+            self.assertRedirects(c.post('/login/register/',{**data,'csrfmiddlewaretoken':csrf}),'/login/',fetch_redirect_response=False)
+        self.assertFalse(Account.objects.filter(phone=phone).exists())
+        first=Client();second=Client()
+        k1=self._start_signup(first,phone).context['registration_key'];k2=self._start_signup(second,phone).context['registration_key']
+        self.assertRedirects(first.post('/login/register/',{**data,'registration_key':k1}),'/account/',fetch_redirect_response=False)
+        self.assertRedirects(second.post('/login/register/',{**data,'registration_key':k2,'first_name':'دیگر'}),'/login/',fetch_redirect_response=False)
+        self.assertNotIn('_auth_user_id',second.session)
+        a=Account.objects.get(phone=phone);legacy.refresh_from_db()
+        self.assertEqual((a.user.first_name,a.legacy_id,legacy.balance,legacy.full_name),('رضا',legacy.pk,5500,'Telegram alias'))
+        self.assertEqual(Audit.objects.filter(action='account.register',actor=a.user).count(),1)
+
     def test_paginated_seo_and_breadcrumbs_are_consistent(self):
         for i in range(20):Post.objects.create(title='مقاله '+str(i),slug='seo-page-'+str(i),summary='راهنمای نمونه',body='متن',published=True,author=self.user)
         response=self.client.get('/blog/?page=2')
@@ -1684,6 +1748,21 @@ class MariaDBConcurrencyTests(TransactionTestCase):
             except BusinessError:return 'denied'
             finally:close_old_connections()
         with ThreadPoolExecutor(max_workers=2) as pool:return list(pool.map(job,range(2)))
+    def test_two_signup_completions_create_one_profile_and_one_wallet(self):
+        from datetime import date
+        campaign=Campaign.objects.create(name='signup',code='signup-race');phone='09120000004'
+        def finish(i):
+            user=login_account(phone,campaign.pk,identity={'first_name':f'نام {i}','last_name':'نمونه',
+                               'birth_date':date(2001,4,4),'national_code':'0123456789'})
+            return user.first_name
+        result=self.race(finish)
+        self.assertEqual(result.count('denied'),1)
+        account=Account.objects.get(phone=phone)
+        self.assertIn(account.user.first_name,result)
+        self.assertEqual(LegacyUser.objects.get(phone_number=phone).pk,account.legacy_id)
+        self.assertEqual(Audit.objects.filter(action='account.register',actor=account.user).count(),1)
+        campaign.refresh_from_db();self.assertEqual(campaign.registrations,1)
+
     def test_two_purchases_cannot_overdraw(self):
         results=self.race(lambda i:place_order(self.account,self.product.pk,1,'',uuid.uuid4(),1000))
         self.wallet.refresh_from_db();self.assertEqual(self.wallet.balance,500)

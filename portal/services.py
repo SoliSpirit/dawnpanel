@@ -7,6 +7,7 @@ from django.db import transaction,connection
 from django.db.models import F,Q
 from django.utils import timezone
 from django.contrib.auth.models import User
+from django.views.decorators.debug import sensitive_variables
 from .models import *
 from .pricing import BusinessError, ceil_div, pricing_for
 
@@ -92,25 +93,41 @@ def verify_otp(otp_id,code,session):
         otp.save(update_fields=['attempts','consumed'])
         return otp.phone if valid else None
 
+class RegistrationRequired(BusinessError):
+    """Verified phone with no web account; no user or wallet has been committed."""
+
+
+@sensitive_variables()
 @transaction.atomic
-def login_account(phone,campaign_id=None):
-    user,_=User.objects.get_or_create(username=phone,defaults={'first_name':'کاربر دان پنل'})
-    user=User.objects.select_for_update().get(pk=user.pk)
-    account=Account.objects.filter(user=user).first()
+def login_account(phone,campaign_id=None,*,identity=None):
+    if identity is None:
+        user=User.objects.select_for_update().filter(username=phone).first()
+    else:
+        candidate,_=User.objects.get_or_create(username=phone)
+        user=User.objects.select_for_update().get(pk=candidate.pk)
+    if user and not user.is_active: raise BusinessError('حساب غیرفعال است.')
+    account=Account.objects.filter(user=user).first() if user else None
+    if account and identity is not None:
+        # Another session may have finished registration. Never apply an old form as an edit.
+        raise BusinessError('این حساب قبلاً ساخته شده است. با شماره موبایل وارد شوید.')
     if not account:
         matches=list(LegacyUser.objects.select_for_update().filter(phone_number=phone,is_verified=True)[:2])
         if len(matches)>1: raise BusinessError('این شماره به چند حساب متصل است؛ با پشتیبانی تماس بگیرید.')
+        if matches and matches[0].is_banned: raise BusinessError('دسترسی حساب محدود شده است. با پشتیبانی تماس بگیرید.')
+        if identity is None:raise RegistrationRequired
+        from .profile import encrypt_national_code
+        user.first_name,user.last_name=identity['first_name'],identity['last_name']
         if matches: legacy=matches[0]
-        else: legacy=LegacyUser.objects.create(user_id=-secrets.randbits(61)-1,full_name='کاربر سایت',phone_number=phone,is_verified=True,referral_code=secrets.token_hex(12))
-        if legacy.is_banned: raise BusinessError('دسترسی حساب محدود شده است. با پشتیبانی تماس بگیرید.')
-        account=Account.objects.create(user=user,phone=phone,legacy_id=legacy.pk)
+        else: legacy=LegacyUser.objects.create(user_id=-secrets.randbits(61)-1,full_name=user.get_full_name()[:255],phone_number=phone,is_verified=True,referral_code=secrets.token_hex(12))
+        account=Account.objects.create(user=user,phone=phone,legacy_id=legacy.pk,birth_date=identity['birth_date'],
+                                       national_code_encrypted=encrypt_national_code(identity['national_code']))
+        Audit.objects.create(actor=user,action='account.register',object_ref=str(account.pk))
         if campaign_id:
             Campaign.objects.filter(pk=campaign_id,active=True).update(registrations=F('registrations')+1)
         user.set_unusable_password()
     if LegacyUser.objects.get(pk=account.legacy_id).is_banned: raise BusinessError('دسترسی حساب محدود شده است.')
     if settings.OWNER_PHONE and phone==settings.OWNER_PHONE:
         user.is_staff=True;user.is_superuser=True
-    if not user.is_active: raise BusinessError('حساب غیرفعال است.')
     user.save()
     return user
 
