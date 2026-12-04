@@ -146,7 +146,9 @@ class PriceSyncTests(TransactionTestCase):
         self.rows[0]['price']=1100
         b=PriceReviewBatch.objects.get(pk=self._due()['review_batch']);i=b.items.get()
         OrderDelivery.objects.filter(operation__reference=b.pk,recipient=71).update(state='sent',message_id=33)
-        keys=telegram_digest(b.pk)['reply_markup']['inline_keyboard']
+        msg=telegram_digest(b.pk)
+        self.assertIn('فروش ثابت پیش از مالیات: <b>۱٬۴۵۰ تومان</b> برای هر ۱ عدد (بدون تغییر)',msg['text'])
+        keys=msg['reply_markup']['inline_keyboard']
         self.assertIn('بررسی و تأیید',keys[0][0]['text'])
         event=next(k['callback_data'] for row in keys for k in row if ':event:' in k.get('callback_data',''))
         bot,tap=self._report_client();tap(event,33)
@@ -217,7 +219,7 @@ class PriceSyncTests(TransactionTestCase):
         tap(approve,33)
         self.assertNotIn(':approve',str(markup()));self.assertFalse(Audit.objects.filter(action='source.price.apply').exists())
         self.assertIn('قابل تأیید نیست',bot.edit_message_text.await_args.kwargs['text'])
-        self.assertIn('قیمت برای تأیید',telegram_digest(newer.pk)['text'])
+        self.assertIn('۱ پیشنهاد قیمت در انتظار تأیید',telegram_digest(newer.pk)['text'])
 
     @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71,72]}})
     def test_mixed_report_only_pushes_and_can_bulk_approve_new_quote_not_unrelated_pending(self):
@@ -276,7 +278,13 @@ class PriceSyncTests(TransactionTestCase):
                 display=t.replace('<','&lt;').replace('>','&gt;')
                 self.assertContains(page,display);self.assertIn(display,msg);self.assertIn(t,csv)
         self.assertIn('حداقل سفارش',msg);self.assertIn('حداکثر سفارش',msg);self.assertIn('لینک پلن',msg)
-        self.assertNotIn(':approveh:',str(telegram_digest(batch.pk)))
+        digest=telegram_digest(batch.pk)
+        self.assertNotIn(':approveh:',str(digest))
+        self.assertIn('&lt;New plan&gt;',digest['text'])
+        self.assertIn('قیمت قبلی: ۱٬۰۰۰ تومان · هر ۱ عدد',digest['text'])
+        self.assertIn('قیمت جدید: <b>۱٬۲۵۵ تومان · هر ۱٬۰۰۰ عدد</b>',digest['text'])
+        self.assertNotIn('افزایش:',digest['text'])
+        self.assertIn('تغییر موجودی',digest['text'])
         self.assertEqual(notices.count(),1)
         # Out of stock -> absent -> returned -> available are distinct events.
         saved=self.rows.pop();self.rows.append(dict(saved,external_id='99',name='Other',available=True))
@@ -318,6 +326,22 @@ class PriceSyncTests(TransactionTestCase):
         batch=PriceReviewBatch.objects.get(pk=pk);arrival=batch.changes.get(external_id='22')
         self.assertIn('&lt;New &amp; distinct&gt;',change_cards(batch,1,arrival.pk,alerts=True)['text'])
 
+    def test_digest_keeps_effective_price_separate_from_list_price_and_merchant_markup(self):
+        from .telegram_reviews import telegram_digest
+        self.product.product_profit_percent=20;self.product.save(update_fields=['product_profit_percent'])
+        self.rows[0].update(price=1000,public_details={'regular_price':'1600','sale_price':'1000'})
+        self.fetch()
+        self.rows[0]['public_details']['regular_price']='1500'
+        info=telegram_digest(self._due()['review_batch'])
+        self.assertIn('قیمت عادی منبع · هر ۱ عدد\nقیمت قبلی: ۱٬۶۰۰ تومان\nقیمت جدید: <b>۱٬۵۰۰ تومان</b>',info['text'])
+        self.assertIn('کاهش: ۱۰۰ تومان',info['text'])
+        self.assertNotIn('فروش پیشنهادی',info['text']);self.assertNotIn(':detailp:',str(info))
+        self.rows[0].update(price=1100,public_details={'regular_price':'1500','sale_price':'1100'})
+        msg=telegram_digest(self._due()['review_batch'])
+        self.assertIn('قیمت قبلی: ۱٬۰۰۰ تومان\nقیمت جدید: <b>۱٬۱۰۰ تومان</b>',msg['text'])
+        self.assertIn('فروش قبلی: ۱٬۲۰۰ تومان\nفروش پیشنهادی: <b>۱٬۳۲۰ تومان</b>',msg['text'])
+        self.product.refresh_from_db();self.assertEqual(self.product.price,1000)
+
     def test_target_then_full_deduplicates_the_push_not_the_full_feed_history_and_detects_reversions(self):
         from .models import OperationNotice,PriceReviewBatch,SupplierCatalogSnapshot
         from .catalog_changes import field_rows
@@ -358,7 +382,9 @@ class PriceSyncTests(TransactionTestCase):
         self.assertEqual((e.before,e.after),(1000,1000));self.assertIn('۱٬۷۰۰ تومان',delta_amount(e,alert=True))
         page=self.client.get(f'/admin/prices/reviews/{b.pk}/')
         self.assertContains(page,'وضعیت این شناسه با فهرست کامل قبلی یکسان است')
-        self.assertIn('از ۱٬۷۰۰ به ۱٬۰۰۰ تومان',telegram_digest(b.pk)['text'])
+        text=telegram_digest(b.pk)['text']
+        self.assertIn('قیمت قبلی: ۱٬۷۰۰ تومان\nقیمت جدید: <b>۱٬۰۰۰ تومان</b>',text)
+        self.assertIn('کاهش: ۷۰۰ تومان',text)
         self.rows[0]['price']=2100;target();self.rows=[dict(self.rows[0],external_id='12',price=300)]
         b=PriceReviewBatch.objects.get(pk=self._due()['review_batch']);e=b.changes.get(external_id='11')
         self.assertIn('۲٬۱۰۰ تومان',delta_amount(e,alert=True));self.assertIn('۱٬۰۰۰ تومان',delta_amount(e))
@@ -387,7 +413,9 @@ class PriceSyncTests(TransactionTestCase):
         self.rows[0].update(price=1200,public_details={'regular_price':'1200','sale_price':'1200','eta':'اول'})
         b=PriceReviewBatch.objects.get(pk=self._due()['review_batch']);i=b.items.get()
         msg=telegram_digest(b.pk)
-        self.assertIn('پریم‌استور',msg['text']);self.assertEqual(msg['text'].count('از ۱٬۰۰۰ به ۱٬۲۰۰ تومان'),1)
+        self.assertIn('پریم‌استور',msg['text']);self.assertEqual(msg['text'].count('۱٬۲۰۰ تومان'),1)
+        self.assertIn('قیمت منبع · هر ۱ عدد\nقیمت قبلی: ۱٬۰۰۰ تومان\nقیمت جدید: <b>۱٬۲۰۰ تومان</b>',msg['text'])
+        self.assertIn('افزایش: ۲۰۰ تومان',msg['text'])
         self.assertNotIn('قیمت حراج',msg['text'])
         def dest(button):
             u=urlsplit(button['url']);self.assertEqual((u.scheme,u.netloc,u.path),('https','dawnpanel.ir','/login/'))
@@ -557,7 +585,9 @@ class PriceSyncTests(TransactionTestCase):
         self.assertIn('تمام صفحه‌ها',telegram_action(*args,cb('ask'))['text']);self.assertEqual(batch.items.filter(decision='applied').count(),1)
         digest=telegram_digest(batch.pk)
         self.assertEqual(digest['parse_mode'],'HTML')
-        self.assertLessEqual(len(digest['text'].splitlines()),4)
+        self.assertEqual(digest['text'].count('قیمت قبلی:'),2)
+        self.assertIn('۱۳ محصول دیگر',digest['text'])
+        self.assertLessEqual(len(digest['text'].splitlines()),20)
         self.assertLessEqual(sum(map(len,digest['reply_markup']['inline_keyboard'])),4)
         self.assertNotIn(':all:',str(digest));self.assertNotIn(':ask:',str(digest))
         index=telegram_action(*args,cb('pending'))

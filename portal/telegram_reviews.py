@@ -14,12 +14,13 @@ from .notice_links import staff_link
 from .pack_basis import pack_change
 from .price_sync import sync_source
 from .pricing import BusinessError
-from .review_queue import NAMES, batch_url, decide, digest_rows, display_row, live_pending,merchant_still_matches
+from .review_queue import NAMES, batch_url, decide, digest_rows, display_row, live_pending,merchant_still_matches,reviewed_sale,sale
 from .supplier_clients import SupplierError
-from .catalog_changes import PRICE_FIELDS,changed_title,display_fields,excerpt_pair,observed_fields,overview,previous_quote
+from .catalog_changes import PRICE_FIELDS,changed_title,display_fields,excerpt_pair,grouped_fields,observed_fields,overview,previous_quote
 from .templatetags.ui import fa_datetime, fa_number
 
 PER_PAGE = 5
+PRICE_PREVIEWS = 2
 CALLBACK = re.compile(r'pr:([1-9][0-9]{0,15}):([1-9][0-9]{0,7}):(home|events|event|pending|items|detail[pa]|(?:approve|reject|recheck)[hpa]|basis|u[1kf](?:_[a-f0-9]{20})?|ask|all|page|one):([0-9]{1,16})')
 ORIGINAL = re.compile(r'cr:([1-9][0-9]{0,15}):([0-9]{1,16})')
 
@@ -121,13 +122,58 @@ def _topics(event,alerts):
     return topics
 
 
+def _price_pair(heading,before,after,old_units,new_units,*,labels=('قیمت قبلی','قیمت جدید')):
+    same_pack=bool(old_units and old_units==new_units)
+    def amount(value,units):
+        if value is None:return 'ثبت نشده'
+        text=f'{money(value)} تومان'
+        if same_pack:return text
+        return text+(f' · هر {money(units)} عدد' if units else ' · تعداد مبنا ثبت نشده')
+    lines=[heading+(f' · هر {money(new_units)} عدد' if same_pack else ''),
+           f'{labels[0]}: {amount(before,old_units)}',f'{labels[1]}: <b>{amount(after,new_units)}</b>']
+    if same_pack and before is not None and after is not None and after!=before:
+        direction='📈 افزایش' if after>before else '📉 کاهش'
+        lines.append(f'{direction}: {money(abs(after-before))} تومان')
+    return lines
+
+
+def _source_prices(e,alert):
+    """Render frozen supplier observations, not the current merchant base or a full-feed substitute."""
+    fields=observed_fields(e,alert)
+    before,old_units,_=previous_quote(e,alert=alert)
+    lines=[]
+    if 'price' in fields or 'basis' in fields or (not fields and _topics(e,alert) & {'price','basis'}):
+        lines=_price_pair('قیمت منبع',before,e.after,old_units,e.new_units)
+    # Distinct regular/sale prices are not necessarily the effective quote. Identical
+    # before/after pairs are already grouped, with the effective price first.
+    for label,key,pair in grouped_fields(fields):
+        if key not in ('regular_price','sale_price'):continue
+        if not all(v in ('',None) or re.fullmatch(r'[0-9]{1,12}',str(v)) for v in pair):continue
+        a,b=(None if v in ('',None) else int(v) for v in pair)
+        if lines:lines.append('')
+        lines.extend(_price_pair(label+' منبع',a,b,old_units,e.new_units))
+    return lines
+
+
+def _sale_preview(e,alert):
+    i=e.item  # Caller has selected the live proposal for this exact event.
+    before=i.fixed_before if i.fixed_before is not None else sale(i.base,i.markup)
+    after=reviewed_sale(i)
+    old_units=i.sale_units or i.units
+    prior,pack,_=previous_quote(e,alert=alert)
+    if (before,after,old_units,i.units)==(prior,e.after,pack,e.new_units):return []
+    if i.fixed_before is not None and old_units==i.units:
+        return [f'فروش ثابت پیش از مالیات: <b>{money(after)} تومان</b> برای هر {money(i.units)} عدد (بدون تغییر)']
+    return _price_pair('فروش پیش از مالیات',before,after,old_units,i.units,labels=('فروش قبلی','فروش پیشنهادی'))
+
+
 def review_entry(batch,item=None):
     """Same scope as the writer. An unrelated pending price isn't part of an ETA alert."""
     pending=digest_rows(batch,live_pending(batch))
     if item is not None:
         pending=pending.filter(pk=item)
     ids=list(pending.order_by('pk').values_list('pk',flat=True))
-    if ids:return f'پیشنهاد قیمت برای تأیید: {money(len(ids))}',ids
+    if ids:return f'⏳ {money(len(ids))} پیشنهاد قیمت در انتظار تأیید',ids
     rows=digest_rows(batch,batch.items.filter(status='pending'))
     if item is not None:rows=rows.filter(pk=item)
     decisions=set(rows.order_by().values_list('decision',flat=True).distinct())
@@ -154,20 +200,36 @@ def digest(batch, notice=''):
         batch.items.order_by().values_list('source',flat=True).distinct())
     source=' و '.join(NAMES[s] for s in sorted(sources) if s in NAMES)
     label='بررسی مجدد' if batch.kind=='recheck' else 'گزارش'
-    lines=[f'<b>{source+" · " if source else ""}{label} {fa_number(batch.pk)}</b>']
+    lines=[f'📋 <b>{label} {fa_number(batch.pk)}</b>'+(' · '+source if source else '')]
     if events:
-        counts=Counter(topic for e in events for topic in _topics(e,alerts))
-        if len(events)==1:
-            e=events[0];lines.append(name(e,82,alert=alerts))
-            before,units,_=previous_quote(e,alert=alerts)
-            # Compare amounts only when they refer to the same known pack.
-            if (counts.keys()=={'price'} and None not in (before,e.after) and before!=e.after
-                    and units and units==e.new_units):
-                lines.append(f'قیمت منبع برای {money(units)} عدد: از {money(before)} به {money(e.after)} تومان')
-            else:lines.append(' · '.join(text for k,text in _TOPICS.items() if counts[k]))
+        changes=[(e,_topics(e,alerts)) for e in events]
+        counts=Counter(topic for _,topics in changes for topic in topics)
+        single=len(events)==1
+        if single:
+            lines.append(f'<b>{name(events[0],82,alert=alerts)}</b>')
         else:
             labels=[f'{text}: {money(counts[k])}' for k,text in _TOPICS.items() if counts[k]]
             lines.extend(' · '.join(labels[i:i+3]) for i in range(0,len(labels),3))
+        eligible=set(ids)
+        prices=[e for e,topics in changes if topics & {'price','basis'}]
+        prices.sort(key=lambda e:e.item_id not in eligible)
+        previewed=False
+        for e in prices[:PRICE_PREVIEWS]:
+            quote=_source_prices(e,alerts)
+            if not quote:continue
+            previewed=True
+            lines.append('')
+            if not single:
+                supplier=' · '+NAMES[e.source] if len(sources)>1 and e.source in NAMES else ''
+                lines.append(f'<b>{name(e,64,alert=alerts)}</b>'+supplier)
+            lines.extend(quote)
+            if single and e.item_id in eligible and (retail:=_sale_preview(e,alerts)):lines+=['',*retail]
+        if single:
+            remaining=counts.keys()-({'price','basis'} if previewed else set())
+            others=[label for k,label in _TOPICS.items() if k in remaining]
+            if others:lines.append(' · '.join(others))
+        if len(prices)>PRICE_PREVIEWS:lines.append(f'مقایسهٔ {money(len(prices)-PRICE_PREVIEWS)} محصول دیگر در «جزئیات تغییرات».')
+        if prices:lines.append('')
     elif not ids:lines.append('تغییری ثبت نشد.')
     lines.append(status)
     if notice:lines.append(notice)
@@ -208,6 +270,8 @@ def delta_amount(e,*,alert=False,brief=False):
     def pack(price,units):return f'{money(price)} تومان / {money(units)} عدد'
     if not alert and (e.delta or {}).get('full_unchanged'):
         return 'بدون تغییر نسبت به فهرست کامل قبلی.\nاز آخرین بررسی تکی:\n'+delta_amount(e,alert=True,brief=brief)
+    if observed_fields(e,alert).keys()=={'price'}:
+        return '\n'.join(_source_prices(e,alert))
     before,units,_=previous_quote(e,alert=alert)
     fields=display_fields(e,alert=alert)
     if fields:
@@ -320,7 +384,7 @@ def detail_card(batch,pk,page,pending,*,notice=''):
     if notice:lines+=['',notice]
     before=f' · هر {money(i.before_units)} عدد' if i.before_units and i.before_units!=i.units else ''
     if i.sale_before is not None and not i.before_units:before=' · مبنای فروش ثبت نشده'
-    lines+=['','<b>فروش پیش از مالیات</b> · تومان',f'هنگام بررسی: {money(i.sale_before)}{before}']
+    lines+=['','<b>فروش پیش از مالیات</b> · تومان',f'فروش هنگام بررسی: {money(i.sale_before)}{before}']
     if i.sale_after is not None:
         label={'applied':'تأییدشده','rejected':'پیشنهاد ردشده'}.get(i.decision,'پیشنهادی')
         lines.append(f'{label}: <b>{money(i.sale_after)}</b>')
@@ -328,7 +392,7 @@ def detail_card(batch,pk,page,pending,*,notice=''):
     prev=f' · هر {money(i.previous_units)} عدد' if i.previous_units and i.previous_units!=i.units else ''
     if i.previous is not None and not i.previous_units:prev=' · مبنای قبلی ثبت نشده'
     if i.previous==i.observed and i.observed is not None and not prev:lines.append(f'بدون تغییر: {money(i.observed)}')
-    else:lines.extend([f'قبلی: {money(i.previous)}{prev}',f'تازه: {money(i.observed)}'])
+    else:lines.extend([f'قیمت قبلی: {money(i.previous)}{prev}',f'قیمت جدید: <b>{money(i.observed)}</b>'])
     if c:=(batch.supplier_comparisons or {}).get(str(i.link_id)):
         lines+=['','<b>مقایسه هنگام بستن گزارش</b>',*comparison_lines(c)]
     keys=item_controls(batch,i,'p' if pending else 'a',page)

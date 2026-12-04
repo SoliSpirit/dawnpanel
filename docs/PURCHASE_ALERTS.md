@@ -113,9 +113,12 @@ existing pricing method. A row also accepts an exact pre-tax selling amount in
 toman per displayed pack. This does not change the supplier's observed price or
 stack a markup on the entered amount. Choosing markup pricing explicitly removes
 the fixed sale. Historical rows link to a version-checked current-price editor.
-Telegram opens on a compact, read-only alert: supplier, report number and
-change type(s). A single price change can show both comparable supplier amounts;
-in a mixed report each affected ID counts once per change type. The proposal
+Telegram opens on a read-only alert: report number, supplier and product.
+«قیمت قبلی» and «قیمت جدید» are separate toman amounts, with the new one bold.
+An increase/decrease is shown only for the same known pack; different or unknown
+pack sizes are labelled per side. If merchant pricing leads to different amounts,
+a single live proposal shows its pre-tax sale separately. Mixed reports count each ID
+once per change type and preview up to two price changes before the detail list. The proposal
 button opens the one live offer or a list of named buttons. The supplier and
 pre-tax selling amounts, approve/reject and recheck actions are on the selected
 offer. Group approval is on the pending list. A decision is bound to the displayed row;
