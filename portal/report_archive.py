@@ -48,7 +48,11 @@ def archive_plan(*,lock=False,expired_before=None,limit=None):
         if not expired_before:kept.add(child)
     # Allow deletion of repeated undecided copies, but retain a working
     # approve/edit/reject card for each distinct live supplier proposal.
-    kept.update(live_pending().order_by().values('link_id').annotate(last=Max('batch_id')).values_list('last',flat=True))
+    live=live_pending().order_by()
+    kept.update(live.values('link_id').annotate(last=Max('batch_id')).values_list('last',flat=True))
+    # A newer ETA/refresh row can carry the same live observation without a
+    # price alert. Keep the report whose original message offered the decision.
+    kept.update(live.filter(sourcechange__notice='quote').values_list('batch_id',flat=True))
     plan['protected']=sum(b.pk in kept for b in rows)
     selected=[b for b in rows if b.pk not in kept][:limit]
     ids=[b.pk for b in selected]

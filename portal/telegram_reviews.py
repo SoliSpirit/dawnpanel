@@ -246,6 +246,8 @@ def change_cards(batch,number,target,*,alerts=False,archive_user=None):
         status,ids=review_entry(batch,item)
         if ids and (not archive or archive_user in subscribers('price_review') and original_receipts(batch,archive_user).exists()):
             keys.insert(0,[review_button(batch,ids,archive=archive)])
+        elif ids and archive:
+            lines.append('برای این حساب پیام اصلی در دسترس نیست؛ قیمت را در پنل سایت بررسی کنید.')
         if archive:
             lines.insert(1,'بایگانی فقط‌خواندنی · تصمیم‌گیری در پیام اصلی یا پنل سایت')
         return packet([*lines,'',status],keys)
@@ -342,7 +344,9 @@ def detail_card(batch,pk,page,pending,*,notice=''):
         keys.append([button(batch,'pending' if pending else 'items','فهرست محصولات',page=page),
                      button(batch,'home','خلاصهٔ گزارش')])
     if stale_price:
-        keys.append([{'text':'گزارش‌های تازه','callback_data':'cd:0:1:0'}])
+        keys.append([{'text':'گزارش‌های تازه','callback_data':'cd:0:1:0'},
+                     {'text':'قیمت‌های منتظر تأیید در سایت','url':staff_link('admin:portal_sourceproduct_changelist',
+                         query={'review_status__exact':'pending'})}])
     return packet(lines,keys)
 
 

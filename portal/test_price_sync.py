@@ -138,6 +138,7 @@ class PriceSyncTests(TransactionTestCase):
     def test_delivery_time_change_keeps_original_price_tap_and_transport_failure_never_replays_it(self):
         from telegram.error import BadRequest,TimedOut
         from .models import Audit,OrderDelivery,PriceReviewBatch,ProductSaleOverride,ProductTax
+        from .report_archive import archive_plan
         from .telegram_reviews import telegram_digest
         ProductSaleOverride.objects.create(product=self.product,amount=1450,units=1)
         ProductTax.objects.create(product=self.product,percent=9)
@@ -156,6 +157,7 @@ class PriceSyncTests(TransactionTestCase):
         info=PriceReviewBatch.objects.get(pk=self._due()['review_batch'])
         self.assertEqual(info.changes.get().delta,{'fields':{'eta':['2 days','3 days']}})
         self.assertEqual(info.items.get().observed_at,i.observed_at)
+        self.assertNotIn(b.pk,[old.pk for old in archive_plan()['rows']])
         digest=telegram_digest(info.pk)
         self.assertIn('اطلاع‌رسانی',digest['text']);self.assertNotIn(':detailp:',str(digest))
         tap(entry,33);approve=rendered()[0][0].callback_data

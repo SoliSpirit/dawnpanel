@@ -125,7 +125,8 @@ a new one-product report with its own message-bound controls. Bulk approval
 still has an explicit confirmation. Superseded observations,
 changed products and proposals older than 24 hours cannot overwrite newer prices.
 A scheduled delivery-time-only edit is still reported, but leaves an otherwise
-current price proposal on its original timestamp. It cannot extend its lifetime.
+current price proposal on its original timestamp. It cannot extend its lifetime
+or make the delivered price report eligible for archive cleanup.
 The digest and change detail say whether a price needs approval. In the private
 alert choose **بررسی و تأیید قیمت → تأیید همین پیشنهاد**. From the read-only
 `/panel` → **تغییرات منابع**, **باز کردن پیام اصلی برای تأیید** restores the
