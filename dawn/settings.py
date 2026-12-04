@@ -26,6 +26,8 @@ USE_TZ=True
 STATIC_URL='/static/'
 STATIC_ROOT=BASE_DIR/'staticfiles'
 STATICFILES_DIRS=[BASE_DIR/'static']
+# Stable root URLs for the brand icons, independent of the static manifest.
+WHITENOISE_ROOT=BASE_DIR/'public_icons'
 STORAGES={'default':{'BACKEND':'django.core.files.storage.FileSystemStorage'},'staticfiles':{'BACKEND':'whitenoise.storage.CompressedManifestStaticFilesStorage'}}
 DEFAULT_AUTO_FIELD='django.db.models.BigAutoField'
 LOGIN_URL='/login/'
