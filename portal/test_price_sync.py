@@ -591,7 +591,14 @@ class PriceSyncTests(TransactionTestCase):
         self.assertLessEqual(sum(map(len,digest['reply_markup']['inline_keyboard'])),4)
         self.assertNotIn(':all:',str(digest));self.assertNotIn(':ask:',str(digest))
         index=telegram_action(*args,cb('pending'))
-        self.assertIn('از ۳',index['text'])
+        self.assertIn('از ۲',index['text'])
+        def shown(payload):
+            return [b['callback_data'] for row in payload['reply_markup']['inline_keyboard'] for b in row
+                    if ':detailp:' in b.get('callback_data','')]
+        first=shown(index)
+        second=shown(telegram_action(*args,f'pr:{batch.pk}:2:pending:0'))
+        self.assertEqual((len(first),len(second)),(10,3))
+        self.assertFalse({b.rsplit(':',1)[1] for b in first} & {b.rsplit(':',1)[1] for b in second})
         self.assertIn(cb('ask'),str(index['reply_markup']))
         entry=index['reply_markup']['inline_keyboard'][0][0]
         card=telegram_action(*args,entry['callback_data'])

@@ -19,7 +19,7 @@ from .supplier_clients import SupplierError
 from .catalog_changes import PRICE_FIELDS,changed_title,display_fields,excerpt_pair,grouped_fields,observed_fields,overview,previous_quote
 from .templatetags.ui import fa_datetime, fa_number
 
-PER_PAGE = 5
+PER_PAGE = 10
 PRICE_PREVIEWS = 2
 CALLBACK = re.compile(r'pr:([1-9][0-9]{0,15}):([1-9][0-9]{0,7}):(home|events|event|pending|items|detail[pa]|(?:approve|reject|recheck)[hpa]|basis|u[1kf](?:_[a-f0-9]{20})?|ask|all|page|one):([0-9]{1,16})')
 ORIGINAL = re.compile(r'cr:([1-9][0-9]{0,15}):([0-9]{1,16})')
