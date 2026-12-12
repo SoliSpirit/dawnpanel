@@ -18,8 +18,8 @@
   {% if pricing.stock != None and not sold_out %}<p>موجودی قابل سفارش: {{ pricing.stock|number }} عدد</p>{% endif %}
   {% if family_picker %}<a class="purchase-support picker-terms" href="{{ product.get_absolute_url }}">مشخصات و شرایط این پلن ←</a>{% endif %}
   {% if not sold_out %}<form method="post" action="{{ product.get_absolute_url }}">{% csrf_token %}{{ form.as_p }}
-    {% if user.is_authenticated %}<label class="check"><input type="checkbox" required><span>قوانین سفارش را مطالعه کرده‌ام.</span></label>
+    {% if user.is_authenticated %}<p class="purchase-note">در مرحلهٔ بعد، سفارش و مبلغ نهایی را تأیید می‌کنید.</p>
     {% else %}<p>بعد از ورود به همین پلن برمی‌گردی و می‌توانی {% if product.need_link %}اطلاعات تحویل را وارد و {% endif %}سفارش را بررسی کنی.</p>{% endif %}
-    <a class="purchase-support" href="/terms/">مشاهده قوانین سفارش</a><button class="button full" type="submit"{% if not orderable %} disabled{% endif %}>{% icon 'bag' %} {% if user.is_authenticated %}بررسی سفارش و ادامه{% else %}ورود و ادامه سفارش{% endif %} ←</button></form>
+    <button class="button full" type="submit"{% if not orderable %} disabled{% endif %}>{% icon 'bag' %} {% if user.is_authenticated %}ادامهٔ خرید{% else %}ورود و ادامهٔ خرید{% endif %} ←</button><a class="purchase-support" href="/terms/">قوانین سفارش</a></form>
   <p class="purchase-note">مبلغ نهایی قبل از برداشت از کیف پول نمایش داده می‌شود. رمز یا کد ورود ارسال نکن.</p>{% endif %}<a class="purchase-support" href="/contact/">سوالی داری؟ از پشتیبانی بپرس ←</a>
 </aside>

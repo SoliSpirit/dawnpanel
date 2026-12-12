@@ -110,3 +110,7 @@
 .faq-intro{margin-top:0}.faq-intro h1{margin:4px 0 8px}.faq-intro .store-collections{margin:0}
 .product-faq p a{color:var(--shop-accent);text-decoration:underline}
 @media(max-width:600px){.family-card .family-copy{padding:15px 17px}.family-product-art>div:last-child{padding:15px 18px}.family-art-hero{max-height:none}}
+.organized-product .family-product-art{display:flex;align-items:center;gap:22px}
+.organized-product .family-product-art .family-art-hero{width:128px;max-width:28%;flex:none;border-radius:16px;aspect-ratio:1}
+.organized-product .family-product-art .family-art-hero img{width:100%;height:100%;object-fit:cover}
+.organized-product .family-product-art>div:last-child{min-width:0}

@@ -17,19 +17,8 @@
   </header>
   <div class="picker-workspace">
     <div class="picker-main">
-      {% if groups|length > 1 %}
-      <nav class="picker-types" aria-labelledby="type-title">
-        <h2 class="picker-heading" id="type-title"><span aria-hidden="true">۱</span> نوع اشتراک را انتخاب کنید</h2>
-        <div class="tier-tiles">{% for group in groups %}
-          <a class="tier-tile{% if group.active %} chosen{% endif %}" href="{{ family.plans_url }}?plan={{ group.entry.pk|stringformat:'d' }}#tier-{{ group.key }}"{% if group.active %} aria-current="true"{% endif %}>
-            <span class="tier-top">{% if group.key == 'plus' %}{% icon 'plus' %}{% elif group.key == 'go' %}{% icon 'spark' %}{% elif group.key == 'codex' %}{% icon 'toolbox' %}{% else %}{% icon 'layers' %}{% endif %}<small>{{ group.rows|length|fa_number }} گزینه</small></span>
-            <strong><bdi>{{ group.label }}</bdi></strong>
-            <span class="tier-from">{% if group.first.catalog_price != None %}از {% endif %}{% include 'partials/plan_amount.html' with plan=group.first only %}</span>
-          </a>
-        {% endfor %}</div>
-      </nav>{% endif %}
       <section id="plan-options" tabindex="-1" aria-labelledby="options-title">
-        <h2 class="picker-heading" id="options-title"><span aria-hidden="true">{% if groups|length > 1 %}۲{% else %}۱{% endif %}</span> همهٔ پلن‌ها و قیمت‌ها</h2>
+        <h2 class="picker-heading" id="options-title">اشتراکت را انتخاب کن</h2>
         <p class="picker-hint">برای دیدن خلاصهٔ سفارش، روی پلن دلخواه بزنید.</p>
         {% for group in groups %}<div class="tier-block" id="tier-{{ group.key }}" tabindex="-1">
           {% if group.label %}<h3><bdi>{{ group.label }}</bdi></h3>{% endif %}
@@ -45,8 +34,8 @@
     </div>
     {% include 'partials/plan_purchase.html' with product=selected %}
   </div>
-  <section class="picker-comparison" id="compare" tabindex="-1" aria-labelledby="compare-title">
-    <h2 class="picker-heading" id="compare-title">{% icon 'sliders' %} مقایسهٔ پلن‌ها</h2>
+  <details class="picker-comparison" id="compare">
+    <summary class="picker-heading" id="compare-title">جزئیات و مقایسهٔ همهٔ پلن‌ها</summary>
     <p class="picker-hint">برای خواندن شرایط کامل، نام پلن را انتخاب کنید.</p>
     <table><caption class="visually-hidden">مقایسهٔ قیمت و مشخصات پلن‌های {{ family.name }}</caption>
       <thead><tr><th scope="col">پلن</th><th scope="col">توضیحات و شرایط</th><th scope="col">مبلغ سفارش</th></tr></thead>
@@ -56,7 +45,7 @@
           <td class="compare-amount">{% include 'partials/plan_amount.html' with plan=plan only %}</td></tr>
       {% endwith %}{% endfor %}{% endfor %}</tbody>
     </table>
-  </section>
+  </details>
   <section class="product-information product-faq picker-faq"><h2>پرسش‌های متداول</h2>
     <details><summary>شرایط تحویل هر پلن را کجا ببینم؟</summary><p>در جدول مقایسه روی نام پلن بزنید تا توضیحات همان گزینه باز شود. اگر دربارهٔ روش تحویل پرسشی دارید، <a href="/contact/">پیش از سفارش از پشتیبانی بپرسید</a>.</p></details>
     <details><summary>با انتخاب پلن، از کیف پولم پول کم می‌شود؟</summary><p>خیر. بعد از انتخاب پلن، مبلغ نهایی را در مرور سفارش می‌بینید. برداشت از کیف پول فقط با تأیید پرداخت انجام می‌شود.</p></details>

@@ -4,7 +4,7 @@ import logging
 import re
 
 from django.core.exceptions import PermissionDenied
-from django.db import close_old_connections
+from django.db import close_old_connections,OperationalError
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyParameters
 from telegram.error import BadRequest, TelegramError
 
@@ -22,6 +22,8 @@ def _failure(stage,data,exc):
     # Neither Bot API exception messages (token-bearing URLs) nor raw updates belong in logs.
     m=re.match(r'(pr|cd|cr|sc):([0-9]{1,16})(?::|$)',data)
     reason=type(exc).__name__
+    if isinstance(exc,OperationalError) and exc.args and type(exc.args[0]) is int:
+        reason+=':'+str(exc.args[0])
     if isinstance(exc,BadRequest):
         for marker in ('query is too old','message to edit not found',"message can't be edited",
                        'message to be replied not found',"can't parse entities",'button_url_invalid'):
@@ -38,7 +40,16 @@ async def _ack(q,data,text=None,alert=False):
 
 
 def _db(fn,*args):
-    try:return fn(*args)
+    try:
+        try:return fn(*args)
+        except OperationalError as exc:
+            # Only InnoDB's definite deadlock rollback is safe to retry. Never
+            # replay an ambiguous connection failure or a supplier network call.
+            if not (exc.args and exc.args[0]==1213 and fn is telegram_action and
+                    len(args)==5 and re.fullmatch(r'pr:\d+:\d+:(?:approve[hpa]|reject[hpa]|all):\d+',args[-1])):
+                raise
+            close_old_connections()
+            return fn(*args)
     finally:close_old_connections()
 
 

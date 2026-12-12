@@ -52,6 +52,11 @@
 .picker-comparison th:first-child{width:22%}.picker-comparison th:last-child{width:19%}.picker-comparison tbody tr:last-child>*{border:0}
 .picker-comparison th a{text-underline-offset:3px}.picker-comparison th a:hover{text-decoration:underline}
 .picker-faq{margin-block-end:0}
+.picker-comparison>summary{cursor:pointer;min-height:44px}
+.picker-comparison[open]>summary{margin-bottom:18px}
+.picker-option{min-height:76px;padding:15px 18px;border-radius:14px}
+.picker-hero p{max-height:5.8em;overflow:auto}
+.picker-workspace .family-purchase{position:sticky;top:20px}
 @media(max-width:820px){
   .picker-workspace{grid-template-columns:minmax(0,1fr);grid-template-areas:"options" "buy";gap:14px}
   .family-shop .family-purchase{position:static;margin:0}
