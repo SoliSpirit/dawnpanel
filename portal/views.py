@@ -49,8 +49,8 @@ def home(request):
     picks,bestsellers=home_features(items)
     return render(request,'home.html',{'families':picks,'bestsellers':bestsellers,
         'categories':category_tiles(items),'posts':Post.objects.filter(published=True).order_by('-first_published_at','-pk')[:3],
-        'title':'دان‌پنل | خرید اشتراک هوش مصنوعی و خدمات روبیکا، ایتا و بله',
-        'description':'در دان‌پنل پلن‌های اشتراک هوش مصنوعی و ابزارهای دیجیتال را مقایسه کنید یا خدمات کانال روبیکا، ایتا و بله را با قیمت مشخص و کد پیگیری سفارش دهید.',
+        'title':'دان‌پنل (DawnPanel) | خرید اشتراک هوش مصنوعی و خدمات دیجیتال',
+        'description':'دان‌پنل (DawnPanel)، فروشگاه اشتراک ChatGPT، ابزارهای هوش مصنوعی، موسیقی و طراحی و خدمات روبیکا، ایتا و بله؛ مقایسهٔ پلن‌ها، قیمت مشخص و پیگیری سفارش.',
         'google_verification':settings.GOOGLE_SITE_VERIFICATION})
 
 @require_GET

@@ -37,7 +37,9 @@ def plan_entity(context,base):
 def structured_data(context):
     if context.get('private_page'):return ''
     request=context['request'];base='https://dawnpanel.ir'
-    data={'@context':'https://schema.org','@type':'WebSite','name':'دان پنل','url':base,'inLanguage':'fa-IR','potentialAction':{'@type':'SearchAction','target':base+'/services/?q={search_term_string}','query-input':'required name=search_term_string'}}
+    data={'@context':'https://schema.org','@type':'WebSite','@id':base+'/#website',
+          'name':'دان‌پنل','alternateName':['DawnPanel','Dawn Panel','دان پنل'],
+          'url':base+'/','inLanguage':'fa-IR','publisher':{'@id':base+'/#organization'}}
     post=context.get('post');product=context.get('product')
     if request.path=='/contact/':
         data={'@context':'https://schema.org','@type':'ContactPage','name':'ارتباط با دان‌پنل','url':base+'/contact/','inLanguage':'fa-IR','description':context.get('description',''),'mainEntity':{'@type':'Organization','name':'دان‌پنل','url':base,'contactPoint':{'@type':'ContactPoint','contactType':'customer support','availableLanguage':'Persian','url':base+'/contact/'}}}
@@ -78,7 +80,9 @@ def structured_data(context):
         breadcrumb={'@context':'https://schema.org','@type':'BreadcrumbList','itemListElement':[{'@type':'ListItem','position':i,'name':name,'item':base+url} for i,(name,url) in enumerate(trail,1)]}
         result+='<script type="application/ld+json">'+json.dumps(breadcrumb,ensure_ascii=False).replace('<','\\u003c').replace('>','\\u003e').replace('&','\\u0026')+'</script>'
     if request.path=='/':
-        organization={'@context':'https://schema.org','@type':'Organization','name':'دان‌پنل','url':base,'logo':base+static('brand/dawn-mark.svg')}
+        organization={'@context':'https://schema.org','@type':'Organization','@id':base+'/#organization',
+                      'name':'دان‌پنل','alternateName':['DawnPanel','Dawn Panel','دان پنل'],
+                      'url':base+'/','logo':base+static('brand/dawn-horizon.svg')}
         result+='<script type="application/ld+json">'+json.dumps(organization,ensure_ascii=False)+'</script>'
     return mark_safe(result)
 
