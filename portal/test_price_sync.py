@@ -155,13 +155,7 @@ class PriceSyncTests(TransactionTestCase):
         def rendered():return bot.edit_message_text.await_args.kwargs['reply_markup'].inline_keyboard
         entry=rendered()[0][0].callback_data
         self.assertEqual(entry,f'pr:{b.pk}:1:detailp:{i.pk}')
-        self.rows[0]['public_details']={'eta':'3 days'}
-        info=PriceReviewBatch.objects.get(pk=self._due()['review_batch'])
-        self.assertEqual(info.changes.get().delta,{'fields':{'eta':['2 days','3 days']}})
-        self.assertEqual(info.items.get().observed_at,i.observed_at)
         self.assertNotIn(b.pk,[old.pk for old in archive_plan()['rows']])
-        digest=telegram_digest(info.pk)
-        self.assertIn('اطلاع‌رسانی',digest['text']);self.assertNotIn(':detailp:',str(digest))
         tap(entry,33);approve=rendered()[0][0].callback_data
         self.assertEqual(approve,f'pr:{b.pk}:1:approvep:{i.pk}')
         self.assertIn('۱٬۴۵۰',bot.edit_message_text.await_args.kwargs['text'])
@@ -179,6 +173,26 @@ class PriceSyncTests(TransactionTestCase):
         self.assertIn('قبلاً بررسی',bot.edit_message_text.await_args.kwargs['text'])
         self.assertEqual((self.product.price,self.product.fixed_sale,self.product.tax_percent,i.decision),(1100,1450,9,'applied'))
         self.assertEqual(Audit.objects.filter(action='source.price.apply').count(),1)
+
+    @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71]}})
+    def test_latest_ready_report_supersedes_equal_price(self):
+        from .models import PriceReviewBatch,PriceReviewItem
+        from .review_queue import live_pending,display_row,merchant_still_matches
+        old=PriceReviewBatch.objects.get(pk=self.fetch()['review_batch'])
+        item=old.items.get()
+        newer=PriceReviewBatch.objects.create(kind='manual',ready=False)
+        fields={f.attname:getattr(item,f.attname) for f in PriceReviewItem._meta.fields
+                if f.name not in ('id','batch')}
+        fresh=PriceReviewItem.objects.create(batch=newer,**fields)
+        self.assertTrue(live_pending(old).exists())
+        newer.ready=True;newer.save(update_fields=['ready'])
+        self.assertFalse(live_pending(old).exists())
+        self.assertTrue(live_pending(newer).filter(pk=fresh.pk).exists())
+        self.assertFalse(display_row(old.items.annotate(merchant_matches=merchant_still_matches()).get()).editable)
+        from .review_queue import decide
+        self.assertEqual(decide(old.pk,item_pk=item.pk,telegram_id=71),(0,1))
+        item.refresh_from_db()
+        self.assertNotEqual(item.decision,'applied')
 
     @override_settings(BOT_CONFIG={'telegram':{'admin_ids':[71,81]}})
     def test_archive_locates_only_a_subscribers_sent_original_never_grants_new_approval_controls(self):

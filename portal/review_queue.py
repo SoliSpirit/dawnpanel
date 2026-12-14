@@ -55,7 +55,8 @@ def merchant_still_matches():
 
 
 def display_row(i):
-    i.current_observation=(i.link.observed_at==i.observed_at and i.link.product_id==i.product_id and i.link.source==i.source)
+    newer=PriceReviewItem.objects.filter(link_id=i.link_id,batch__ready=True,batch_id__gt=i.batch_id).exists()
+    i.current_observation=(not newer and i.link.observed_at==i.observed_at and i.link.product_id==i.product_id and i.link.source==i.source)
     stale=(not i.decision and i.status in ('pending','unchanged') and
            (not i.current_observation or not i.link.available or i.link.review_status!=i.status or
             not getattr(i,'merchant_matches',True) or (i.link.proposed_price if i.status=='pending' else i.link.last_price)!=i.observed or
@@ -78,7 +79,9 @@ def live_pending(batch=None):
     rows=batch.items if batch is not None else PriceReviewItem.objects
     return rows.filter(batch__ready=True,status='pending',decision='',link__review_status='pending',link__available=True,
                        source=F('link__source'),product_id=F('link__product_id'),observed=F('link__proposed_price'),
-                       observed_at=F('link__observed_at'),observed_at__gte=timezone.now()-timedelta(days=1)).filter(merchant_still_matches())
+                        observed_at=F('link__observed_at'),observed_at__gte=timezone.now()-timedelta(days=1)).filter(merchant_still_matches()).filter(
+                            ~Exists(PriceReviewItem.objects.filter(link_id=OuterRef('link_id'),
+                                batch__ready=True,batch_id__gt=OuterRef('batch_id'))))
 
 
 def digest_rows(batch,rows):
@@ -203,7 +206,8 @@ def decide(batch_pk,*,item_pk=None,markup=None,fixed_sale=None,reject=False,acto
     count=stale=0
     for i in items:
         link=links.get(i.link_id)
-        valid=(link and link.available and link.source==i.source and link.product_id==i.product_id
+        newer=PriceReviewItem.objects.filter(link_id=i.link_id,batch__ready=True,batch_id__gt=i.batch_id).exists()
+        valid=(not newer and link and link.available and link.source==i.source and link.product_id==i.product_id
                and (link.proposed_price if i.status=='pending' else link.last_price)==i.observed
                and i.product_id in products and link.observed_at==i.observed_at
                and link.review_status==i.status and i.observed_at>=timezone.now()-timedelta(hours=24))
