@@ -1156,7 +1156,7 @@ class PriceSyncTests(TransactionTestCase):
         self.assertContains(response,f'href="{url}"')
         self.assertNotContains(response,'Annual');self.assertNotContains(response,'<details class="family-card"')
         response=self.client.get(url)
-        self.assertContains(response,'<h1>Example family</h1>')
+        self.assertContains(response,'<h1>خرید اشتراک Example family</h1>')
         self.assertContains(response,'CollectionPage');self.assertNotContains(response,'schema.org/InStock')
         self.assertContains(response,'یک سال برای ۱ حساب &lt;نمونه&gt;');self.assertNotContains(response,'پریم استور')
         self.assertNotContains(response,self.link.source_url)
@@ -1214,6 +1214,25 @@ class PriceSyncTests(TransactionTestCase):
         self.assertEqual({k:len(g['rows']) for k,g in groups.items()},{'go':1,'plus':2,'codex':1,'other':1})
         self.assertContains(response,'class="picker-option',count=5)
         self.assertTrue(groups['plus']['active']);self.assertEqual(groups['plus']['entry'].pk,plan.pk)
+
+    def test_purchase_search_titles_and_visible_delivery_copy(self):
+        from .models import ProductPageCopy
+        chosen=self.add_family_plan()
+        intro='فعال‌سازی روی حساب خودتان؛ شرایط همین پلن را بررسی کنید.'
+        ProductPageCopy.objects.create(product_id=chosen.pk,intro=intro)
+        url=f'/services/plans/{min(self.product.pk,chosen.pk)}/'
+        response=self.client.get(url)
+        self.assertContains(response,'<title>خرید اشتراک ')
+        self.assertContains(response,'<h1>خرید اشتراک ')
+        self.assertContains(response,'class="option-description"')
+        self.assertContains(response,intro)
+        self.assertContains(response,'قیمت نهایی سفارش کجا مشخص می‌شود؟')
+        self.assertContains(response,'<link rel="canonical" href="https://dawnpanel.ir'+url+'">')
+        self.assertContains(self.client.get(url,{'plan':chosen.pk}),'noindex,follow')
+        detail=self.client.get(chosen.get_absolute_url())
+        self.assertContains(detail,'<title>خرید ')
+        ProductPageCopy.objects.filter(product_id=chosen.pk).update(heading='عنوان اختصاصی فروشنده')
+        self.assertContains(self.client.get(chosen.get_absolute_url()),'<title>عنوان اختصاصی فروشنده | دان‌پنل</title>')
 
     def test_family_search_matches_plan_not_just_parent(self):
         self.add_family_plan()

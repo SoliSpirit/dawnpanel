@@ -172,7 +172,8 @@ def family_plans(request,pk):
         'family_art':family_cover(family),'related':related_families(items,family),
         'form':form,'pricing':pricing,'quote':quote,'display_total':quote.total if quote else None,
         'listed_total':listed_total,'sold_out':p.sold_out,'orderable':quote is not None,
-        'title':f'مقایسه و انتخاب پلن‌های {family.name} | دان‌پنل',
+        'purchase_heading':f'خرید {"اشتراک" if family.subscription else "خدمات"} {family.name}',
+        'title':f'خرید {"اشتراک" if family.subscription else "خدمات"} {family.name} | قیمت و مقایسه پلن‌ها | دان‌پنل',
         'description':f'قیمت، شرایط و موجودی همهٔ پلن‌های {family.name} را مقایسه کنید و پلن دلخواهتان را برای سفارش انتخاب کنید.'})
 
 

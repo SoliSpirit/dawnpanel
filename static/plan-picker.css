@@ -38,6 +38,7 @@
 .option-mark{width:18px;height:18px;border:1px solid var(--shop-muted);border-radius:50%;display:grid;place-items:center;font:700 12px/1 system-ui}
 .picker-option.chosen .option-mark{background:var(--shop-accent);color:var(--shop-button-text);border-color:var(--shop-accent)}
 .option-label strong{display:block;font-size:13px;overflow-wrap:anywhere}.option-label small{display:block;color:var(--shop-accent);font-size:10px}
+.option-description{display:block;margin-block-start:5px;color:var(--shop-muted);font-size:11px;line-height:1.9;overflow-wrap:anywhere}
 .option-amount,.compare-amount{font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}
 .option-amount small,.compare-amount small{font-size:10px;font-weight:500;color:var(--shop-muted)}
 .picker-status{font-size:12px}

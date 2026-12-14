@@ -30,7 +30,8 @@ def plan_page(product,family):
             intro=f'{heading}؛ حداقل سفارش {fa_number(product.min_order)} عدد است.'
             if guide:intro+=' '+guide[1]
     intro=customer_text(' '.join(intro.split()))
-    return {'heading':heading,'title':heading+' | دان‌پنل','intro':intro,
+    title=heading if heading.startswith('خرید ') or (copy and copy.heading) else 'خرید '+heading
+    return {'heading':heading,'title':title+' | دان‌پنل','intro':intro,
             'description':customer_text(product.seo_description) or Truncator(intro).chars(160),
             'digital':digital,'note':plan_text(copy.buying_note,product) if copy else '','details':plan_details(product,family),
             'guide':Post.objects.filter(pk=copy.guide_id,published=True).only('title','slug').first()
