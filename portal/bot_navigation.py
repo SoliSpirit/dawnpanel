@@ -2,24 +2,33 @@
 
 GROUPS=(
     ('ai','🤖 هوش مصنوعی'),
+    ('premium','💎 اکانت‌های پریمیوم'),
+    ('learning','🌤 آموزش و سرگرمی'),
     ('telegram','✈️ تلگرام'),
     ('rubika','💠 روبیکا'),
     ('eitaa','🟠 ایتا'),
     ('bale','💚 بله'),
     ('design','🎨 طراحی و تدوین'),
     ('music','🎵 موسیقی و صدا'),
-    ('other','🛍 سایر اشتراک‌ها'),
+    ('software','🔗 سیستم‌عامل و لایسنس'),
+    ('tools','🧰 ابزارهای حرفه‌ای'),
+    ('other','🛍 سایر خدمات'),
 )
 
 
-def category_group(name):
+def category_group(name,platform=''):
     text=str(name).casefold().replace('\u200c',' ')
+    if platform in ('rubika','eitaa','bale','telegram'):return platform
     for key,words in (
         ('ai',('هوش مصنوعی','chatgpt','chat gpt','gemini','claude','چت جی','جمینای','کلود')),
         ('rubika',('روبیکا',)),('eitaa',('ایتا',)),('bale',('بله',)),
         ('telegram',('تلگرام','استارز','stars','premium','پرمیوم','پریمیوم')),
         ('design',('طراحی','تدوین','فیگما','figma')),
         ('music',('موزیک','موسیقی','اسپاتیفای','spotify')),
+        ('software',('سیستم عامل','نرم افزار','لایسنس')),
+        ('learning',('آموزش','فیلم','ویدیو','سرگرمی')),
+        ('tools',('برنامه نویسی','بهره وری','کسب وکار')),
+        ('premium',('شبکه های اجتماعی',)),
     ):
         if any(word in text for word in words):return key
     return 'other'
@@ -28,5 +37,5 @@ def category_group(name):
 def grouped_categories(categories):
     result={key:[] for key,_ in GROUPS}
     for category in categories:
-        result[category_group(category[1])].append(category)
+        result[category_group(category[1],category[-1] if len(category)>6 else '')].append(category)
     return result

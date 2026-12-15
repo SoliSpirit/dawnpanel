@@ -2941,7 +2941,9 @@ def get_shop_categories():
     cursor = None
     try:
         cursor = connection.cursor()
-        cursor.execute("""SELECT c.* FROM categories c WHERE c.is_active=1
+        cursor.execute("""SELECT c.*, (SELECT MIN(p.platform) FROM products p
+            WHERE p.category_id=c.id AND p.is_active=1 AND p.show_on_telegram=1) AS shop_platform
+            FROM categories c WHERE c.is_active=1
             AND EXISTS (SELECT 1 FROM products p WHERE p.category_id=c.id
                 AND p.is_active=1 AND p.show_on_telegram=1
                 AND NOT EXISTS (SELECT 1 FROM portal_productinventory i WHERE i.product_id=p.id AND i.remaining<p.min_order)
@@ -2963,6 +2965,9 @@ def get_categories_inline_keyboard(group=None):
     entries = ([(label,f"shopgroup_{key}") for key,label in GROUPS if groups[key]]
                if group is None else [(customer_text(cat[1]),f"cat_{cat[0]}") for cat in groups.get(group,[])])
     for label,callback in entries:
+        if group is None and callback=="shopgroup_ai":
+            keyboard.append([InlineKeyboardButton(label,callback_data=callback)])
+            continue
         row.append(InlineKeyboardButton(label, callback_data=callback))
         if len(row) == 2: keyboard.append(row); row = []
     if row: keyboard.append(row)
@@ -2980,7 +2985,7 @@ def get_products_inline_keyboard(category_id):
     if not products:
         keyboard.append([InlineKeyboardButton("❌ محصول فعالی در این دسته نیست", callback_data="no_product")])
     keyboard.append([
-        InlineKeyboardButton("🔙 بازگشت", callback_data="shopgroup_"+category_group((get_category_by_id(category_id) or (None,''))[1])),
+        InlineKeyboardButton("🔙 بازگشت", callback_data="shopgroup_"+next((key for key,rows in grouped_categories(get_shop_categories()).items() if any(cat[0]==category_id for cat in rows)),'other')),
         InlineKeyboardButton("🔙 بستن لیست", callback_data="close_list")
     ])
     return InlineKeyboardMarkup(keyboard)
@@ -4556,7 +4561,7 @@ async def handle_all_inline_callbacks(update: Update, context: ContextTypes.DEFA
         context.user_data.pop('product_id', None)
         categories = get_all_categories()
         if categories:
-            await query.edit_message_text("👈 لطفا دسته بندی مورد نظر خود را انتخاب کنید.", reply_markup=get_categories_inline_keyboard(), parse_mode="HTML")
+            await query.edit_message_text("✨ کدوم سرویس می‌خوای؟\n\n👇 یکی از دسته‌بندی‌های زیر را انتخاب کن:", reply_markup=get_categories_inline_keyboard(), parse_mode="HTML")
         return
 
     if data.startswith("backprod_"):

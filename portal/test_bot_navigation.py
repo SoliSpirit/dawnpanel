@@ -18,3 +18,10 @@ class BotNavigationTests(SimpleTestCase):
         self.assertEqual(groups['ai'],[rows[1]])
         self.assertEqual(groups['other'],[rows[2]])
         self.assertEqual(sum(map(len,groups.values())),len(rows))
+
+    def test_platform_metadata_groups_ambiguous_service_names(self):
+        self.assertEqual(category_group('ری‌اکشن ویژه','telegram'),'telegram')
+        self.assertEqual(category_group('خدمات انحصاری','telegram'),'telegram')
+        self.assertEqual(category_group('سیستم‌عامل و نرم‌افزار'),'software')
+        self.assertEqual(category_group('آموزش و مهارت'),'learning')
+        self.assertEqual(category_group('برنامه‌نویسی و توسعه'),'tools')
