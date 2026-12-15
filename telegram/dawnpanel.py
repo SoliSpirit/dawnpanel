@@ -13,6 +13,7 @@ import secrets
 import asyncio
 import integration
 from portal.customer_copy import customer_text
+from portal.bot_navigation import GROUPS,category_group,grouped_categories
 from portal.telegram_review_handler import REPORT_CALLBACK,report_callback
 import re
 import json
@@ -2933,16 +2934,40 @@ def get_support_keyboard():
     ]
     return ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
 
-def get_categories_inline_keyboard():
-    categories = get_all_categories()
+def get_shop_categories():
+    """Only categories with a customer-visible product; admin lists stay intact."""
+    connection = get_db_connection()
+    if not connection:return []
+    cursor = None
+    try:
+        cursor = connection.cursor()
+        cursor.execute("""SELECT c.* FROM categories c WHERE c.is_active=1
+            AND EXISTS (SELECT 1 FROM products p WHERE p.category_id=c.id
+                AND p.is_active=1 AND p.show_on_telegram=1
+                AND NOT EXISTS (SELECT 1 FROM portal_productinventory i WHERE i.product_id=p.id AND i.remaining<p.min_order)
+                AND NOT EXISTS (SELECT 1 FROM portal_sourceproduct s WHERE s.product_id=p.id AND s.sync_enabled=1 AND s.available=0))
+            ORDER BY c.sort_order,c.id""")
+        return cursor.fetchall() or []
+    except Error:
+        logger.exception("Could not load customer shop categories")
+        return []
+    finally:
+        if cursor:cursor.close()
+        connection.close()
+
+
+def get_categories_inline_keyboard(group=None):
+    groups = grouped_categories(get_shop_categories())
     keyboard = []
     row = []
-    for cat in categories:
-        emoji = cat[2] if cat[2] else "📦"
-        row.append(InlineKeyboardButton(f"{emoji} {customer_text(cat[1])}", callback_data=f"cat_{cat[0]}"))
+    entries = ([(label,f"shopgroup_{key}") for key,label in GROUPS if groups[key]]
+               if group is None else [(customer_text(cat[1]),f"cat_{cat[0]}") for cat in groups.get(group,[])])
+    for label,callback in entries:
+        row.append(InlineKeyboardButton(label, callback_data=callback))
         if len(row) == 2: keyboard.append(row); row = []
     if row: keyboard.append(row)
-    keyboard.append([InlineKeyboardButton("🔙 بستن لیست", callback_data="close_list")])
+    if group is not None:keyboard.append([InlineKeyboardButton("🏠 همهٔ دسته‌ها",callback_data="back_to_categories")])
+    keyboard.append([InlineKeyboardButton("✖️ بستن", callback_data="close_list")])
     return InlineKeyboardMarkup(keyboard)
 
 def get_products_inline_keyboard(category_id):
@@ -2955,7 +2980,7 @@ def get_products_inline_keyboard(category_id):
     if not products:
         keyboard.append([InlineKeyboardButton("❌ محصول فعالی در این دسته نیست", callback_data="no_product")])
     keyboard.append([
-        InlineKeyboardButton("🔙 بازگشت", callback_data="back_to_categories"),
+        InlineKeyboardButton("🔙 بازگشت", callback_data="shopgroup_"+category_group((get_category_by_id(category_id) or (None,''))[1])),
         InlineKeyboardButton("🔙 بستن لیست", callback_data="close_list")
     ])
     return InlineKeyboardMarkup(keyboard)
@@ -4515,6 +4540,16 @@ async def handle_all_inline_callbacks(update: Update, context: ContextTypes.DEFA
         context.user_data.clear()
         welcome_text = f"✨ سلام <a href='tg://user?id={user.id}'>{user.full_name}</a> عزیز!\n\n🎯 به دان پنل خوش آمدید\n\n📋 برای شروع یکی از گزینه‌های زیر را انتخاب کنید:"
         await context.bot.send_message(chat_id=user.id, text=welcome_text, reply_markup=get_main_menu(), parse_mode="HTML")
+        return
+
+    if data.startswith("shopgroup_"):
+        group=data.removeprefix("shopgroup_")
+        labels=dict(GROUPS)
+        if group not in labels:
+            await query.answer("این دسته پیدا نشد.",show_alert=True)
+            return
+        context.user_data.pop('product_id',None)
+        await query.edit_message_text(labels[group]+"\n\n👇 یک بخش را انتخاب کن:",reply_markup=get_categories_inline_keyboard(group),parse_mode="HTML")
         return
 
     if data == "back_to_categories":
@@ -12052,7 +12087,7 @@ def main():
     app.add_handler(CallbackQueryHandler(admin_reply_to_user, pattern="^reply_(user|support)_"))
     app.add_handler(CallbackQueryHandler(check_membership_callback, pattern="^check_membership$"))
     app.add_handler(CallbackQueryHandler(accept_rules_callback, pattern="^accept_rules$"))
-    app.add_handler(CallbackQueryHandler(handle_all_inline_callbacks, pattern="^(cat_|prod_|back_to_categories|backprod_|close_list|no_product|sr_|cancel_online_transaction)"))
+    app.add_handler(CallbackQueryHandler(handle_all_inline_callbacks, pattern="^(shopgroup_|cat_|prod_|back_to_categories|backprod_|close_list|no_product|sr_|cancel_online_transaction)"))
     app.add_handler(CallbackQueryHandler(user_transaction_detail_callback, pattern="^usertransaction_"))
     app.add_handler(CallbackQueryHandler(user_order_detail_callback, pattern="^userorder_"))
     app.add_handler(CallbackQueryHandler(handle_pagination, pattern="^(txn_|ord_)"))
