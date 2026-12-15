@@ -2961,6 +2961,8 @@ def get_shop_categories():
 def get_categories_inline_keyboard(group=None):
     groups = grouped_categories(get_shop_categories())
     keyboard = []
+    if group is not None:
+        keyboard.append([InlineKeyboardButton("⬅️ بازگشت به صفحهٔ قبل",callback_data="back_to_categories")])
     row = []
     entries = ([(label,f"shopgroup_{key}") for key,label in GROUPS if groups[key]]
                if group is None else [(customer_text(cat[1]),f"cat_{cat[0]}") for cat in groups.get(group,[])])
@@ -2971,13 +2973,14 @@ def get_categories_inline_keyboard(group=None):
         row.append(InlineKeyboardButton(label, callback_data=callback))
         if len(row) == 2: keyboard.append(row); row = []
     if row: keyboard.append(row)
-    if group is not None:keyboard.append([InlineKeyboardButton("🏠 همهٔ دسته‌ها",callback_data="back_to_categories")])
+    if group is not None:keyboard.append([InlineKeyboardButton("⬅️ بازگشت به دسته‌های اصلی",callback_data="back_to_categories")])
     keyboard.append([InlineKeyboardButton("✖️ بستن", callback_data="close_list")])
     return InlineKeyboardMarkup(keyboard)
 
 def get_products_inline_keyboard(category_id):
     products = get_category_products(category_id)
-    keyboard = []
+    parent="shopgroup_"+next((key for key,rows in grouped_categories(get_shop_categories()).items() if any(cat[0]==category_id for cat in rows)),'other')
+    keyboard = [[InlineKeyboardButton("⬅️ بازگشت به صفحهٔ قبل",callback_data=parent)]]
     for product in products:
         name = customer_text(product[2] or "محصول")
         short_name = name[:40] + "..." if len(name) > 40 else name
@@ -2985,7 +2988,7 @@ def get_products_inline_keyboard(category_id):
     if not products:
         keyboard.append([InlineKeyboardButton("❌ محصول فعالی در این دسته نیست", callback_data="no_product")])
     keyboard.append([
-        InlineKeyboardButton("🔙 بازگشت", callback_data="shopgroup_"+next((key for key,rows in grouped_categories(get_shop_categories()).items() if any(cat[0]==category_id for cat in rows)),'other')),
+        InlineKeyboardButton("⬅️ بازگشت", callback_data=parent),
         InlineKeyboardButton("🔙 بستن لیست", callback_data="close_list")
     ])
     return InlineKeyboardMarkup(keyboard)

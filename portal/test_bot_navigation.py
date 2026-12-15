@@ -25,3 +25,28 @@ class BotNavigationTests(SimpleTestCase):
         self.assertEqual(category_group('سیستم‌عامل و نرم‌افزار'),'software')
         self.assertEqual(category_group('آموزش و مهارت'),'learning')
         self.assertEqual(category_group('برنامه‌نویسی و توسعه'),'tools')
+
+    def test_customer_submenus_have_a_first_row_back_button(self):
+        import ast
+        from pathlib import Path
+        from types import SimpleNamespace
+        from django.conf import settings
+        from .bot_navigation import GROUPS
+        tree=ast.parse((Path(settings.BASE_DIR)/'telegram/dawnpanel.py').read_text())
+        names={'get_categories_inline_keyboard','get_products_inline_keyboard'}
+        functions=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names]
+        rows=[(10,'ری‌اکشن ویژه','',0,True,None,'telegram')]
+        namespace={
+            'get_shop_categories':lambda:rows,
+            'get_category_products':lambda pk:[(99,pk,'محصول نمونه')],
+            'grouped_categories':grouped_categories,'GROUPS':GROUPS,
+            'customer_text':lambda value:value,
+            'InlineKeyboardButton':lambda text,callback_data:SimpleNamespace(text=text,callback_data=callback_data),
+            'InlineKeyboardMarkup':lambda keyboard:keyboard,
+        }
+        exec(compile(ast.Module(body=functions,type_ignores=[]),'bot-navigation-test','exec'),namespace)
+        submenu=namespace['get_categories_inline_keyboard']('telegram')
+        products=namespace['get_products_inline_keyboard'](10)
+        self.assertEqual(submenu[0][0].callback_data,'back_to_categories')
+        self.assertEqual(products[0][0].callback_data,'shopgroup_telegram')
+        self.assertIn('بازگشت',products[0][0].text)
