@@ -39,3 +39,8 @@ def grouped_categories(categories):
     for category in categories:
         result[category_group(category[1],category[-1] if len(category)>6 else '')].append(category)
     return result
+
+
+def product_family(name):
+    """Imported plan names use a family title followed by ' - '."""
+    return str(name).split(' - ',1)[0].split(' — ',1)[0].strip()

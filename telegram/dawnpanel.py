@@ -13,7 +13,7 @@ import secrets
 import asyncio
 import integration
 from portal.customer_copy import customer_text
-from portal.bot_navigation import GROUPS,category_group,grouped_categories
+from portal.bot_navigation import GROUPS,category_group,grouped_categories,product_family
 from portal.telegram_review_handler import REPORT_CALLBACK,report_callback
 import re
 import json
@@ -2966,6 +2966,15 @@ def get_categories_inline_keyboard(group=None):
     row = []
     entries = ([(label,f"shopgroup_{key}") for key,label in GROUPS if groups[key]]
                if group is None else [(customer_text(cat[1]),f"cat_{cat[0]}") for cat in groups.get(group,[])])
+    if group=="ai":
+        entries=[]
+        for cat in groups['ai']:
+            seen=set()
+            for product in get_category_products(cat[0]):
+                family=product_family(customer_text(product[2]))
+                if family in seen:continue
+                seen.add(family)
+                entries.append(("🤖 "+family,f"catbrand_{cat[0]}_{product[0]}"))
     for label,callback in entries:
         if group is None and callback=="shopgroup_ai":
             keyboard.append([InlineKeyboardButton(label,callback_data=callback)])
@@ -2977,8 +2986,11 @@ def get_categories_inline_keyboard(group=None):
     keyboard.append([InlineKeyboardButton("✖️ بستن", callback_data="close_list")])
     return InlineKeyboardMarkup(keyboard)
 
-def get_products_inline_keyboard(category_id):
+def get_products_inline_keyboard(category_id,family_product=None):
     products = get_category_products(category_id)
+    if family_product is not None:
+        selected=next((p for p in products if p[0]==family_product),None)
+        products=[p for p in products if selected and product_family(customer_text(p[2]))==product_family(customer_text(selected[2]))]
     parent="shopgroup_"+next((key for key,rows in grouped_categories(get_shop_categories()).items() if any(cat[0]==category_id for cat in rows)),'other')
     keyboard = [[InlineKeyboardButton("⬅️ بازگشت به صفحهٔ قبل",callback_data=parent)]]
     for product in products:
@@ -4548,6 +4560,19 @@ async def handle_all_inline_callbacks(update: Update, context: ContextTypes.DEFA
         context.user_data.clear()
         welcome_text = f"✨ سلام <a href='tg://user?id={user.id}'>{user.full_name}</a> عزیز!\n\n🎯 به دان پنل خوش آمدید\n\n📋 برای شروع یکی از گزینه‌های زیر را انتخاب کنید:"
         await context.bot.send_message(chat_id=user.id, text=welcome_text, reply_markup=get_main_menu(), parse_mode="HTML")
+        return
+
+    if data.startswith("catbrand_"):
+        parts=data.split("_")
+        if len(parts)!=3 or not all(p.isdigit() for p in parts[1:]):return
+        category_id,product_id=map(int,parts[1:])
+        products=get_category_products(category_id)
+        selected=next((p for p in products if p[0]==product_id),None)
+        if not selected:
+            await query.answer("این سرویس فعلاً در دسترس نیست.",show_alert=True)
+            return
+        context.user_data.pop('product_id',None)
+        await query.edit_message_text("🤖 "+html.escape(product_family(customer_text(selected[2])))+"\n\n👇 پلن موردنظر را انتخاب کن:",reply_markup=get_products_inline_keyboard(category_id,product_id),parse_mode="HTML")
         return
 
     if data.startswith("shopgroup_"):
@@ -12095,7 +12120,7 @@ def main():
     app.add_handler(CallbackQueryHandler(admin_reply_to_user, pattern="^reply_(user|support)_"))
     app.add_handler(CallbackQueryHandler(check_membership_callback, pattern="^check_membership$"))
     app.add_handler(CallbackQueryHandler(accept_rules_callback, pattern="^accept_rules$"))
-    app.add_handler(CallbackQueryHandler(handle_all_inline_callbacks, pattern="^(shopgroup_|cat_|prod_|back_to_categories|backprod_|close_list|no_product|sr_|cancel_online_transaction)"))
+    app.add_handler(CallbackQueryHandler(handle_all_inline_callbacks, pattern="^(catbrand_|shopgroup_|cat_|prod_|back_to_categories|backprod_|close_list|no_product|sr_|cancel_online_transaction)"))
     app.add_handler(CallbackQueryHandler(user_transaction_detail_callback, pattern="^usertransaction_"))
     app.add_handler(CallbackQueryHandler(user_order_detail_callback, pattern="^userorder_"))
     app.add_handler(CallbackQueryHandler(handle_pagination, pattern="^(txn_|ord_)"))

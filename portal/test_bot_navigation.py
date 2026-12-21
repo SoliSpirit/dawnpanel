@@ -1,5 +1,5 @@
 from django.test import SimpleTestCase
-from .bot_navigation import category_group,grouped_categories
+from .bot_navigation import category_group,grouped_categories,product_family
 
 
 class BotNavigationTests(SimpleTestCase):
@@ -39,7 +39,7 @@ class BotNavigationTests(SimpleTestCase):
         namespace={
             'get_shop_categories':lambda:rows,
             'get_category_products':lambda pk:[(99,pk,'محصول نمونه')],
-            'grouped_categories':grouped_categories,'GROUPS':GROUPS,
+            'grouped_categories':grouped_categories,'GROUPS':GROUPS,'product_family':product_family,
             'customer_text':lambda value:value,
             'InlineKeyboardButton':lambda text,callback_data:SimpleNamespace(text=text,callback_data=callback_data),
             'InlineKeyboardMarkup':lambda keyboard:keyboard,
