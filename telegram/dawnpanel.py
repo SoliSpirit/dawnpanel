@@ -14,6 +14,7 @@ import asyncio
 import integration
 from portal.customer_copy import customer_text
 from portal.bot_navigation import GROUPS,category_group,grouped_categories,product_family,plan_label,plan_tier,tier_plan_label
+from portal.bot_product_card import product_card
 from portal.telegram_review_handler import REPORT_CALLBACK,report_callback
 import re
 import json
@@ -3026,8 +3027,8 @@ def get_products_inline_keyboard(category_id,family_product=None,tier_product=No
 def get_product_detail_keyboard(product_id, category_id,back_callback=None):
     cat_id = category_id if category_id else 0
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("📝 ثبت سفارش این محصول", callback_data=f"order_{product_id}")],
-        [InlineKeyboardButton("🔙 بازگشت", callback_data=back_callback or f"backprod_{cat_id}"), InlineKeyboardButton("🔙 بستن لیست", callback_data="close_list")]
+        [InlineKeyboardButton("✨ خرید این محصول", callback_data=f"order_{product_id}")],
+        [InlineKeyboardButton("« بازگشت به لیست", callback_data=back_callback or f"backprod_{cat_id}")]
     ])
 
 def get_product_no_balance_keyboard(category_id):
@@ -4673,12 +4674,9 @@ async def handle_all_inline_callbacks(update: Update, context: ContextTypes.DEFA
             categories = get_all_categories()
             cat_name = next((cat[1] for cat in categories if cat[0] == category_id), "")
 
-            message = f"✅ سرویس: {html.escape(name)}\n"
-            if cat_name: message += f"📱 دسته: {html.escape(customer_text(cat_name))}\n"
-            if description: message += f"ــ ـ ــ  ــ ــ ـ ــ ـ\n📝 {html.escape(str(description))}\nــ ـ ــ  ــ ــ ـ ــ ـ\n"
-            message += f"{format_product_price(pricing)}\n"
-            if pricing.min_order: message += f"⬇️ حداقل: {pricing.min_order:,} عدد\n"
-            if pricing.max_order: message += f"⬆️ حداکثر: {pricing.max_order:,} عدد\n"
+            description,note,detail_url=await asyncio.to_thread(integration.product_presentation,product_id)
+            message=product_card(name,format_product_price(pricing),description,note=note,
+                                 minimum=pricing.min_order,maximum=pricing.max_order)
 
             user = update.effective_user
             user_data = get_user_data(user.id)
@@ -4689,10 +4687,13 @@ async def handle_all_inline_callbacks(update: Update, context: ContextTypes.DEFA
                 message += f"\n✔️ میتوانید {affordable:,} عدد سفارش دهید.\n"
                 keyboard = get_product_detail_keyboard(product_id, category_id,context.user_data.get('shop_plan_back'))
             else:
-                message += "\n⚠️ موجودی کافی نیست.\n"
-                keyboard = get_product_no_balance_keyboard(category_id)
-                if context.user_data.get('shop_plan_back'):
-                    keyboard=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ بازگشت به لیست",callback_data=context.user_data['shop_plan_back'])]])
+                message += "\n\n⚠️ برای خرید، موجودی کیف پول کافی نیست."
+                keyboard=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("💳 شارژ کیف پول",callback_data="increase_balance")],
+                    [InlineKeyboardButton("« بازگشت به لیست",callback_data=context.user_data.get('shop_plan_back') or f"backprod_{category_id}")]])
+            if len(description)>1900 and detail_url:
+                keyboard=InlineKeyboardMarkup(list(keyboard.inline_keyboard)+[
+                    [InlineKeyboardButton("📖 شرایط کامل محصول",url="https://dawnpanel.ir"+detail_url)]])
             await show_product_photo(query, product_id, name, message, keyboard)
         return
 

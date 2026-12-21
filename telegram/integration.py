@@ -76,6 +76,18 @@ def product_pricing(product_id):
         close_old_connections()
 
 
+def product_presentation(product_id):
+    from portal.storefront_copy import product_copy,_PRIVATE_HANDOFF
+    try:
+        product=bot_products().filter(pk=product_id).first()
+        if product is None:raise BusinessError('محصول در تلگرام در دسترس نیست.')
+        description='\n'.join(_PRIVATE_HANDOFF.get(line.strip(),line) for line in product_copy(product).splitlines())
+        copy=getattr(product,'page_copy',None)
+        url=product.get_absolute_url() if product.show_on_website and not product.web_publication_error() else ''
+        return description,copy.buying_note if copy else '',url
+    finally:close_old_connections()
+
+
 def bot_currency_record(row):
     """Normalize one legacy connector result, without using ORM on the bot event loop."""
     from datetime import timezone
