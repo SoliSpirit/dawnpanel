@@ -44,3 +44,29 @@ def grouped_categories(categories):
 def product_family(name):
     """Imported plan names use a family title followed by ' - '."""
     return str(name).split(' - ',1)[0].split(' — ',1)[0].strip()
+
+
+def plan_label(name):
+    family=product_family(name)
+    return str(name)[len(family):].lstrip(' -—').strip() or family
+
+
+def plan_tier(name):
+    import re
+    label=plan_label(name)
+    normalized=label.casefold().replace('\u200c',' ')
+    for key,words in (
+        ('Go',('go','گو')),('Plus',('plus','پلاس')),('Pro',('pro','پرو')),
+        ('Business',('business','بیزنس')),('Codex',('codex','کدکس')),
+        ('Ultra',('ultra','اولترا')),('Starter',('starter','استارتر')),
+        ('Creator',('creator','کریتور')),('Premium',('premium','پریمیوم')),
+    ):
+        if any(re.match(r'^'+re.escape(word)+r'(?=\W|$)',normalized) for word in words):return key
+    return 'سایر پلن‌ها'
+
+
+def tier_plan_label(name):
+    import re
+    label=plan_label(name)
+    return re.sub(r'^(?:Go|Plus|Pro|Business|Codex|Ultra|Starter|Creator|Premium|گو|پلاس|پرو|بیزنس|کدکس|اولترا|استارتر|کریتور|پریمیوم)\s*',
+                  '',label,flags=re.I).strip() or label

@@ -1,8 +1,18 @@
 from django.test import SimpleTestCase
-from .bot_navigation import category_group,grouped_categories,product_family
+from .bot_navigation import category_group,grouped_categories,product_family,plan_label,plan_tier,tier_plan_label
 
 
 class BotNavigationTests(SimpleTestCase):
+    def test_short_labels_keep_duration_delivery_and_tier_distinctions(self):
+        prefix='چت جی‌پی‌تی (ChatGPT) - '
+        for suffix,tier,short in [('گو یک‌ماهه','Go','یک‌ماهه'),
+                                  ('پلاس یک‌ماهه (آماده)','Plus','یک‌ماهه (آماده)'),
+                                  ('پرو ۲۰x یک‌ماهه','Pro','۲۰x یک‌ماهه'),
+                                  ('بیزنس یک‌ماهه','Business','یک‌ماهه'),
+                                  ('کدکس ۲۵۰۰ کردیت','Codex','۲۵۰۰ کردیت')]:
+            self.assertEqual(plan_label(prefix+suffix),suffix)
+            self.assertEqual(plan_tier(prefix+suffix),tier)
+            self.assertEqual(tier_plan_label(prefix+suffix),short)
     def test_platform_and_subscription_groups(self):
         for name,key in [('ChatGPT','ai'),('Gemini','ai'),('هوش مصنوعی','ai'),
                          ('⭐ پرمیوم تلگرام','telegram'),('استارز ربات','telegram'),

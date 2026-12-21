@@ -13,7 +13,7 @@ import secrets
 import asyncio
 import integration
 from portal.customer_copy import customer_text
-from portal.bot_navigation import GROUPS,category_group,grouped_categories,product_family
+from portal.bot_navigation import GROUPS,category_group,grouped_categories,product_family,plan_label,plan_tier,tier_plan_label
 from portal.telegram_review_handler import REPORT_CALLBACK,report_callback
 import re
 import json
@@ -2986,17 +2986,35 @@ def get_categories_inline_keyboard(group=None):
     keyboard.append([InlineKeyboardButton("✖️ بستن", callback_data="close_list")])
     return InlineKeyboardMarkup(keyboard)
 
-def get_products_inline_keyboard(category_id,family_product=None):
+def get_products_inline_keyboard(category_id,family_product=None,tier_product=None):
     products = get_category_products(category_id)
     if family_product is not None:
         selected=next((p for p in products if p[0]==family_product),None)
         products=[p for p in products if selected and product_family(customer_text(p[2]))==product_family(customer_text(selected[2]))]
     parent="shopgroup_"+next((key for key,rows in grouped_categories(get_shop_categories()).items() if any(cat[0]==category_id for cat in rows)),'other')
+    if family_product is not None:
+        tiers={}
+        for product in products:tiers.setdefault(plan_tier(customer_text(product[2])),product[0])
+        if tier_product is None and len(tiers)>1:
+            keyboard=[[InlineKeyboardButton("⬅️ بازگشت",callback_data=parent)]]
+            for label,representative in tiers.items():
+                keyboard.append([InlineKeyboardButton("✨ "+label,callback_data=f"aitier_{category_id}_{representative}")])
+            return InlineKeyboardMarkup(keyboard)
+        if tier_product is not None:
+            chosen=next((p for p in products if p[0]==tier_product),None)
+            products=[p for p in products if chosen and plan_tier(customer_text(p[2]))==plan_tier(customer_text(chosen[2]))]
+            parent=f"catbrand_{category_id}_{family_product}"
     keyboard = [[InlineKeyboardButton("⬅️ بازگشت به صفحهٔ قبل",callback_data=parent)]]
     for product in products:
         name = customer_text(product[2] or "محصول")
+        if family_product is not None:
+            name=tier_plan_label(name) if tier_product is not None else plan_label(name)
         short_name = name[:40] + "..." if len(name) > 40 else name
-        keyboard.append([InlineKeyboardButton(f"💰 {short_name}", callback_data=f"prod_{product[0]}")])
+        amount=""
+        if family_product is not None:
+            try:amount=f" | {integration.product_pricing(product[0]).quote(1).total:,} تومان"
+            except integration.BusinessError:amount=" | فعلاً ناموجود"
+        keyboard.append([InlineKeyboardButton(f"✨ {short_name}{amount}", callback_data=f"prod_{product[0]}")])
     if not products:
         keyboard.append([InlineKeyboardButton("❌ محصول فعالی در این دسته نیست", callback_data="no_product")])
     keyboard.append([
@@ -3005,11 +3023,11 @@ def get_products_inline_keyboard(category_id,family_product=None):
     ])
     return InlineKeyboardMarkup(keyboard)
 
-def get_product_detail_keyboard(product_id, category_id):
+def get_product_detail_keyboard(product_id, category_id,back_callback=None):
     cat_id = category_id if category_id else 0
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("📝 ثبت سفارش این محصول", callback_data=f"order_{product_id}")],
-        [InlineKeyboardButton("🔙 بازگشت", callback_data=f"backprod_{cat_id}"), InlineKeyboardButton("🔙 بستن لیست", callback_data="close_list")]
+        [InlineKeyboardButton("🔙 بازگشت", callback_data=back_callback or f"backprod_{cat_id}"), InlineKeyboardButton("🔙 بستن لیست", callback_data="close_list")]
     ])
 
 def get_product_no_balance_keyboard(category_id):
@@ -4562,7 +4580,7 @@ async def handle_all_inline_callbacks(update: Update, context: ContextTypes.DEFA
         await context.bot.send_message(chat_id=user.id, text=welcome_text, reply_markup=get_main_menu(), parse_mode="HTML")
         return
 
-    if data.startswith("catbrand_"):
+    if data.startswith(("catbrand_","aitier_")):
         parts=data.split("_")
         if len(parts)!=3 or not all(p.isdigit() for p in parts[1:]):return
         category_id,product_id=map(int,parts[1:])
@@ -4572,10 +4590,20 @@ async def handle_all_inline_callbacks(update: Update, context: ContextTypes.DEFA
             await query.answer("این سرویس فعلاً در دسترس نیست.",show_alert=True)
             return
         context.user_data.pop('product_id',None)
-        await query.edit_message_text("🤖 "+html.escape(product_family(customer_text(selected[2])))+"\n\n👇 پلن موردنظر را انتخاب کن:",reply_markup=get_products_inline_keyboard(category_id,product_id),parse_mode="HTML")
+        family=product_family(customer_text(selected[2]))
+        context.user_data['shop_plan_back']=f"aitier_{category_id}_{product_id}" if data.startswith("aitier_") else f"catbrand_{category_id}_{product_id}"
+        title=family+(" · "+plan_tier(customer_text(selected[2])) if data.startswith("aitier_") else "")
+        text="🤖 "+html.escape(title)+"\n\n👇 پلن موردنظر را انتخاب کن:"
+        keyboard=get_products_inline_keyboard(category_id,product_id,product_id if data.startswith("aitier_") else None)
+        if query.message.photo:
+            await query.message.reply_text(text,reply_markup=keyboard,parse_mode="HTML")
+            await discard_product_message(query.message)
+        else:
+            await query.edit_message_text(text,reply_markup=keyboard,parse_mode="HTML")
         return
 
     if data.startswith("shopgroup_"):
+        context.user_data.pop('shop_plan_back',None)
         group=data.removeprefix("shopgroup_")
         labels=dict(GROUPS)
         if group not in labels:
@@ -4586,6 +4614,7 @@ async def handle_all_inline_callbacks(update: Update, context: ContextTypes.DEFA
         return
 
     if data == "back_to_categories":
+        context.user_data.pop('shop_plan_back',None)
         context.user_data.pop('product_id', None)
         categories = get_all_categories()
         if categories:
@@ -4611,6 +4640,7 @@ async def handle_all_inline_callbacks(update: Update, context: ContextTypes.DEFA
         return
 
     if data.startswith("cat_"):
+        context.user_data.pop('shop_plan_back',None)
         await query.answer()
         category_id = int(data.split("_")[1])
         context.user_data.pop('product_id', None)
@@ -4636,6 +4666,8 @@ async def handle_all_inline_callbacks(update: Update, context: ContextTypes.DEFA
             category_id = product[1]
 
             name=customer_text(product[2])
+            if context.user_data.get('shop_plan_back'):
+                name=plan_tier(name)+" · "+tier_plan_label(name)
             context.user_data.update(product_id=product[0],product_name=product[2])
 
             categories = get_all_categories()
@@ -4655,10 +4687,12 @@ async def handle_all_inline_callbacks(update: Update, context: ContextTypes.DEFA
 
             if affordable:
                 message += f"\n✔️ میتوانید {affordable:,} عدد سفارش دهید.\n"
-                keyboard = get_product_detail_keyboard(product_id, category_id)
+                keyboard = get_product_detail_keyboard(product_id, category_id,context.user_data.get('shop_plan_back'))
             else:
                 message += "\n⚠️ موجودی کافی نیست.\n"
                 keyboard = get_product_no_balance_keyboard(category_id)
+                if context.user_data.get('shop_plan_back'):
+                    keyboard=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ بازگشت به لیست",callback_data=context.user_data['shop_plan_back'])]])
             await show_product_photo(query, product_id, name, message, keyboard)
         return
 
@@ -12120,7 +12154,7 @@ def main():
     app.add_handler(CallbackQueryHandler(admin_reply_to_user, pattern="^reply_(user|support)_"))
     app.add_handler(CallbackQueryHandler(check_membership_callback, pattern="^check_membership$"))
     app.add_handler(CallbackQueryHandler(accept_rules_callback, pattern="^accept_rules$"))
-    app.add_handler(CallbackQueryHandler(handle_all_inline_callbacks, pattern="^(catbrand_|shopgroup_|cat_|prod_|back_to_categories|backprod_|close_list|no_product|sr_|cancel_online_transaction)"))
+    app.add_handler(CallbackQueryHandler(handle_all_inline_callbacks, pattern="^(aitier_|catbrand_|shopgroup_|cat_|prod_|back_to_categories|backprod_|close_list|no_product|sr_|cancel_online_transaction)"))
     app.add_handler(CallbackQueryHandler(user_transaction_detail_callback, pattern="^usertransaction_"))
     app.add_handler(CallbackQueryHandler(user_order_detail_callback, pattern="^userorder_"))
     app.add_handler(CallbackQueryHandler(handle_pagination, pattern="^(txn_|ord_)"))
