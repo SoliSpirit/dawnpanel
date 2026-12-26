@@ -46,6 +46,22 @@ def product_family(name):
     return str(name).split(' - ',1)[0].split(' — ',1)[0].strip()
 
 
+def service_label(name):
+    import re
+    title=product_family(name)
+    icons=(('ChatGPT','🧠'),('Gemini','🌟'),('Claude','🟠'),('Windows','🪟'),
+           ('ویندوز','🪟'),('ElevenLabs','🎙'),('Figma','🎨'),('Spotify','🎵'),
+           ('Notion','📝'),('Canva','🎨'),('تلگرام','✈️'))
+    icon=next((icon for word,icon in icons if word.casefold() in title.casefold()),'🔹')
+    short=re.sub(r'\s*\([^)]*\)','',title).strip()
+    return icon+' '+(short or title)
+
+
+def menu_heading(title,prompt='سرویس موردنظر را انتخاب کن:'):
+    from html import escape
+    return f'<b>{escape(title)}</b>\n━━━━━━━━━━━━━━\n\n👇 {escape(prompt)}'
+
+
 def plan_label(name):
     family=product_family(name)
     return str(name)[len(family):].lstrip(' -—').strip() or family

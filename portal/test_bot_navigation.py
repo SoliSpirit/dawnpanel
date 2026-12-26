@@ -36,7 +36,7 @@ class BotNavigationTests(SimpleTestCase):
         self.assertEqual(category_group('آموزش و مهارت'),'learning')
         self.assertEqual(category_group('برنامه‌نویسی و توسعه'),'tools')
 
-    def test_customer_submenus_have_a_first_row_back_button(self):
+    def test_customer_submenus_have_one_bottom_back_button(self):
         import ast
         from pathlib import Path
         from types import SimpleNamespace
@@ -57,6 +57,14 @@ class BotNavigationTests(SimpleTestCase):
         exec(compile(ast.Module(body=functions,type_ignores=[]),'bot-navigation-test','exec'),namespace)
         submenu=namespace['get_categories_inline_keyboard']('telegram')
         products=namespace['get_products_inline_keyboard'](10)
-        self.assertEqual(submenu[0][0].callback_data,'back_to_categories')
-        self.assertEqual(products[0][0].callback_data,'shopgroup_telegram')
-        self.assertIn('بازگشت',products[0][0].text)
+        self.assertEqual(submenu[-1][0].callback_data,'back_to_categories')
+        self.assertEqual(products[-1][0].callback_data,'shopgroup_telegram')
+        self.assertIn('بازگشت',products[-1][0].text)
+        self.assertEqual(sum('بازگشت' in b.text for row in submenu for b in row),1)
+        self.assertEqual(sum('بازگشت' in b.text for row in products for b in row),1)
+
+    def test_service_labels_are_short_and_headings_escape_html(self):
+        from .bot_navigation import service_label,menu_heading
+        self.assertEqual(service_label('ویندوز (Windows 11 Pro)'),'🪟 ویندوز')
+        self.assertEqual(service_label('چت جی‌پی‌تی (ChatGPT)'),'🧠 چت جی‌پی‌تی')
+        self.assertIn('&lt;سرویس&gt;',menu_heading('<سرویس>'))

@@ -13,7 +13,7 @@ import secrets
 import asyncio
 import integration
 from portal.customer_copy import customer_text
-from portal.bot_navigation import GROUPS,category_group,grouped_categories,product_family,plan_label,plan_tier,tier_plan_label
+from portal.bot_navigation import GROUPS,category_group,grouped_categories,product_family,plan_label,plan_tier,tier_plan_label,service_label,menu_heading
 from portal.bot_product_card import product_card
 from portal.telegram_review_handler import REPORT_CALLBACK,report_callback
 import re
@@ -2962,29 +2962,30 @@ def get_shop_categories():
 def get_categories_inline_keyboard(group=None):
     groups = grouped_categories(get_shop_categories())
     keyboard = []
-    if group is not None:
-        keyboard.append([InlineKeyboardButton("⬅️ بازگشت به صفحهٔ قبل",callback_data="back_to_categories")])
     row = []
     entries = ([(label,f"shopgroup_{key}") for key,label in GROUPS if groups[key]]
                if group is None else [(customer_text(cat[1]),f"cat_{cat[0]}") for cat in groups.get(group,[])])
-    if group=="ai":
+    if group is not None and group not in ('telegram','rubika','eitaa','bale'):
         entries=[]
-        for cat in groups['ai']:
+        for cat in groups.get(group,[]):
             seen=set()
             for product in get_category_products(cat[0]):
                 family=product_family(customer_text(product[2]))
                 if family in seen:continue
                 seen.add(family)
-                entries.append(("🤖 "+family,f"catbrand_{cat[0]}_{product[0]}"))
+                entries.append((service_label(family),f"catbrand_{cat[0]}_{product[0]}"))
     for label,callback in entries:
+        if group is not None:
+            keyboard.append([InlineKeyboardButton(label,callback_data=callback)])
+            continue
         if group is None and callback=="shopgroup_ai":
             keyboard.append([InlineKeyboardButton(label,callback_data=callback)])
             continue
         row.append(InlineKeyboardButton(label, callback_data=callback))
         if len(row) == 2: keyboard.append(row); row = []
     if row: keyboard.append(row)
-    if group is not None:keyboard.append([InlineKeyboardButton("⬅️ بازگشت به دسته‌های اصلی",callback_data="back_to_categories")])
-    keyboard.append([InlineKeyboardButton("✖️ بستن", callback_data="close_list")])
+    keyboard.append([InlineKeyboardButton("« بازگشت" if group is not None else "✖️ بستن",
+                                          callback_data="back_to_categories" if group is not None else "close_list")])
     return InlineKeyboardMarkup(keyboard)
 
 def get_products_inline_keyboard(category_id,family_product=None,tier_product=None):
@@ -2997,15 +2998,16 @@ def get_products_inline_keyboard(category_id,family_product=None,tier_product=No
         tiers={}
         for product in products:tiers.setdefault(plan_tier(customer_text(product[2])),product[0])
         if tier_product is None and len(tiers)>1:
-            keyboard=[[InlineKeyboardButton("⬅️ بازگشت",callback_data=parent)]]
+            keyboard=[]
             for label,representative in tiers.items():
                 keyboard.append([InlineKeyboardButton("✨ "+label,callback_data=f"aitier_{category_id}_{representative}")])
+            keyboard.append([InlineKeyboardButton("« بازگشت",callback_data=parent)])
             return InlineKeyboardMarkup(keyboard)
         if tier_product is not None:
             chosen=next((p for p in products if p[0]==tier_product),None)
             products=[p for p in products if chosen and plan_tier(customer_text(p[2]))==plan_tier(customer_text(chosen[2]))]
             parent=f"catbrand_{category_id}_{family_product}"
-    keyboard = [[InlineKeyboardButton("⬅️ بازگشت به صفحهٔ قبل",callback_data=parent)]]
+    keyboard = []
     for product in products:
         name = customer_text(product[2] or "محصول")
         if family_product is not None:
@@ -3018,10 +3020,7 @@ def get_products_inline_keyboard(category_id,family_product=None,tier_product=No
         keyboard.append([InlineKeyboardButton(f"✨ {short_name}{amount}", callback_data=f"prod_{product[0]}")])
     if not products:
         keyboard.append([InlineKeyboardButton("❌ محصول فعالی در این دسته نیست", callback_data="no_product")])
-    keyboard.append([
-        InlineKeyboardButton("⬅️ بازگشت", callback_data=parent),
-        InlineKeyboardButton("🔙 بستن لیست", callback_data="close_list")
-    ])
+    keyboard.append([InlineKeyboardButton("« بازگشت", callback_data=parent)])
     return InlineKeyboardMarkup(keyboard)
 
 def get_product_detail_keyboard(product_id, category_id,back_callback=None):
@@ -4594,7 +4593,8 @@ async def handle_all_inline_callbacks(update: Update, context: ContextTypes.DEFA
         family=product_family(customer_text(selected[2]))
         context.user_data['shop_plan_back']=f"aitier_{category_id}_{product_id}" if data.startswith("aitier_") else f"catbrand_{category_id}_{product_id}"
         title=family+(" · "+plan_tier(customer_text(selected[2])) if data.startswith("aitier_") else "")
-        text="🤖 "+html.escape(title)+"\n\n👇 پلن موردنظر را انتخاب کن:"
+        text=menu_heading(service_label(family)+(" · "+plan_tier(customer_text(selected[2])) if data.startswith("aitier_") else ""),
+                          "پلن موردنظر را انتخاب کن:")
         keyboard=get_products_inline_keyboard(category_id,product_id,product_id if data.startswith("aitier_") else None)
         if query.message.photo:
             await query.message.reply_text(text,reply_markup=keyboard,parse_mode="HTML")
@@ -4611,7 +4611,7 @@ async def handle_all_inline_callbacks(update: Update, context: ContextTypes.DEFA
             await query.answer("این دسته پیدا نشد.",show_alert=True)
             return
         context.user_data.pop('product_id',None)
-        await query.edit_message_text(labels[group]+"\n\n👇 یک بخش را انتخاب کن:",reply_markup=get_categories_inline_keyboard(group),parse_mode="HTML")
+        await query.edit_message_text(menu_heading(labels[group]),reply_markup=get_categories_inline_keyboard(group),parse_mode="HTML")
         return
 
     if data == "back_to_categories":
