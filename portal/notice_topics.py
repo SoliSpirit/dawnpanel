@@ -16,6 +16,8 @@ TOPICS = {
     'incoming_ticket':'پیام پشتیبانی جدید در ربات',
     'incoming_receipt':'رسید کارت‌به‌کارت جدید در ربات',
     'lottery_warning':'هشدار قرعه‌کشی ربات',
+    'customer_signup':'ثبت‌نام مشتری جدید در سایت',
+    'web_ticket':'تیکت یا پاسخ جدید مشتری در سایت',
 }
 DEFAULT_TOPICS=frozenset(TOPICS)-{'site_error','staff_session'}
 

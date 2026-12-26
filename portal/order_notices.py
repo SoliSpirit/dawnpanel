@@ -62,6 +62,9 @@ def operation_message(event):
     elif event.topic=='web_chat':
         from .chat_notices import desk_link
         payload['reply_markup']={'inline_keyboard':[[{'text':'پاسخ به گفتگو','url':desk_link(event.reference)}]]}
+    elif event.topic in ('customer_signup','web_ticket'):
+        route='admin:portal_account_change' if event.topic=='customer_signup' else 'admin:portal_ticket_change'
+        payload['reply_markup']={'inline_keyboard':[[{'text':'بررسی در مدیریت','url':staff_link(route,[event.reference])}]]}
     return payload
 
 

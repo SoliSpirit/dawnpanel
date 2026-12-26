@@ -133,9 +133,9 @@ def product_photo(product_id):
                     return write_jpeg(image)
             except (OSError, ValueError):
                 pass
-        link = SourceProduct.objects.filter(product_id=product_id, source='premstore').first()
-        key = artwork_key(product.pk, product.platform, product.name, link.family_name if link else '')
-        return gallery_jpeg(key)
+        # A generated service illustration isn't a merchant-approved product
+        # photo. Without an explicit upload, send the accurate text card only.
+        return None
     finally:
         close_old_connections()
 

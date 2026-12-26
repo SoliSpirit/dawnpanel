@@ -37,6 +37,8 @@
         <label>نام محصول<input type="text" name="merchant_name" maxlength="500" required value="{{ e.draft_row.name }}"></label>
         <label>توضیحات فروشگاه<textarea name="merchant_description" rows="3">{{ e.draft_row.description }}</textarea></label>
         <label>قیمت فروش ثابت برای {{ e.draft_row.price_per|fa_number }} عدد (تومان، اختیاری)<input name="sale_price" inputmode="numeric" dir="ltr" maxlength="24" placeholder="{{ e.draft_row.price|fa_number }}"></label>
+        <label>حداقل تعداد سفارش<input name="min_order" inputmode="numeric" dir="ltr" maxlength="12" value="{{ e.draft_row.min_order|stringformat:'d' }}"></label>
+        <label>حداکثر تعداد سفارش<input name="max_order" inputmode="numeric" dir="ltr" maxlength="12" value="{{ e.draft_row.max_order|stringformat:'d' }}"></label>
         <p>اگر مبلغ را خالی بگذاری، فروش با قیمت پایهٔ منبع محاسبه می‌شود.</p>
         <button class="rv-btn rv-primary" name="decision" value="edit_draft">ذخیرهٔ تغییرات و تأیید پیش‌نویس</button>
       </form>

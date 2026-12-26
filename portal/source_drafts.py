@@ -25,11 +25,27 @@ class DraftEdits(forms.Form):
     merchant_name=forms.CharField(label='نام محصول',max_length=500)
     merchant_description=forms.CharField(label='توضیحات فروشگاه',required=False)
     sale_price=forms.CharField(label='قیمت فروش ثابت',required=False,max_length=24)
+    min_order=forms.CharField(label='حداقل تعداد سفارش',required=False,max_length=12)
+    max_order=forms.CharField(label='حداکثر تعداد سفارش',required=False,max_length=12)
 
     def clean_sale_price(self):
         from .review_queue import toman_input
         value=self.cleaned_data['sale_price']
         return toman_input(value) if value else None
+
+    def clean_min_order(self):
+        return self._quantity('min_order')
+
+    def clean_max_order(self):
+        return self._quantity('max_order')
+
+    def _quantity(self,field):
+        from .review_queue import toman_input
+        value=self.cleaned_data[field]
+        if not value:return None
+        number=toman_input(value)
+        if number>MAX_QUANTITY:raise forms.ValidationError('تعداد بیش از محدودهٔ مجاز است.')
+        return number
 
 
 def create_draft(row,category,*,observed_at=None):
@@ -163,12 +179,18 @@ def decide_draft(request,site,batch_pk,event_pk,stamp,action):
             field=next(iter(form.errors))
             raise BusinessError(f'{form.fields[field].label}: {form.errors[field][0]}')
         merchant=form.cleaned_data
+        minimum=merchant['min_order'] or row['min_order']
+        maximum=merchant['max_order'] or row['max_order']
+        if minimum>maximum:raise BusinessError('حداقل سفارش نباید بیشتر از حداکثر باشد.')
     try:
         with transaction.atomic():
             category=category or Category.objects.create(name=row['category'])
             p,link=create_draft(row,category,observed_at=cfg.last_success)
             if merchant is not None:
-                p.name=merchant['merchant_name'];p.description=merchant['merchant_description'];p.save(update_fields=['name','description'])
+                p.name=merchant['merchant_name'];p.description=merchant['merchant_description']
+                p.min_order=merchant['min_order'] or p.min_order
+                p.max_order=merchant['max_order'] or p.max_order
+                p.save(update_fields=['name','description','min_order','max_order'])
                 if merchant['sale_price'] is not None:ProductSaleOverride.objects.create(product=p,units=p.price_per,amount=merchant['sale_price'])
             for obj in (p,link):
                 adm=site.get_model_admin(type(obj))

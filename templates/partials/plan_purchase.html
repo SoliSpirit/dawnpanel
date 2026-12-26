@@ -4,6 +4,7 @@
   <h2 id="purchase-heading">{{ family.name }}</h2>
   <p class="selected-plan-label">{{ product.visual.plan_name|default:product.name|customer_text }}{% if family_picker %} · <a href="#plan-options">تغییر پلن</a>{% endif %}</p>
   {% if selected_intro %}<p class="selected-plan-intro">{{ selected_intro }}</p>{% endif %}
+  <p class="purchase-note">⏳ آماده‌سازی و تحویل سفارش ممکن است تا ۲۴ ساعت زمان ببرد؛ شرایط اختصاصی همین محصول را هم بررسی کنید.</p>
   {% if adjusted %}<p class="order-restored" role="status">تعداد قبلی دیگر قابل سفارش نیست. فرم با حداقل تعداد فعلی باز شد؛ قبل از ادامه، تعداد و مبلغ را بررسی کن.</p>
   {% elif editing %}<p class="order-restored" role="status">در حال اصلاح سفارش هستی. پس از تغییر تعداد یا مقصد، دوباره مبلغ را بررسی کن.</p>
   {% elif restored and orderable %}<p class="order-restored" role="status">پلن و تعداد بازیابی شد. اطلاعات تحویل را وارد کن و مبلغ را بررسی کن.</p>{% endif %}

@@ -322,7 +322,8 @@ def change_cards(batch,number,target,*,alerts=False,archive_user=None):
         keys=[]
         page_url=e.alert_page if alerts else e.page_url
         if page_url:keys.append([{'text':'صفحهٔ منبع','url':iri_to_uri(page_url)}])
-        keys.append([{'text':'بررسی همین تغییر در پنل','url':batch_url(batch.pk,query={'event':e.pk})}])
+        keys.append([{'text':'🆕 بررسی و ویرایش محصول جدید پیش از انتشار' if e.kind in ('added','discovered') and not e.item_id else 'بررسی همین تغییر در پنل',
+                      'url':batch_url(batch.pk,query={'event':e.pk})}])
         if e.item_id:
             keys.append([{'text':'مقایسه و تصمیم‌گیری در پنل','url':batch_url(batch.pk,query={'item':e.item_id})}
                          if archive else button(batch,'detaila','جزئیات قیمت فروش',item=e.item_id)])
