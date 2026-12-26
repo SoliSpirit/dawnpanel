@@ -4595,7 +4595,7 @@ async def handle_all_inline_callbacks(update: Update, context: ContextTypes.DEFA
         title=family+(" · "+plan_tier(customer_text(selected[2])) if data.startswith("aitier_") else "")
         text=menu_heading(service_label(family)+(" · "+plan_tier(customer_text(selected[2])) if data.startswith("aitier_") else ""),
                           "پلن موردنظر را انتخاب کن:")
-        keyboard=get_products_inline_keyboard(category_id,product_id,product_id if data.startswith("aitier_") else None)
+        keyboard=await asyncio.to_thread(get_products_inline_keyboard,category_id,product_id,product_id if data.startswith("aitier_") else None)
         if query.message.photo:
             await query.message.reply_text(text,reply_markup=keyboard,parse_mode="HTML")
             await discard_product_message(query.message)
@@ -4632,7 +4632,7 @@ async def handle_all_inline_callbacks(update: Update, context: ContextTypes.DEFA
             return
         cat_name, cat_emoji = category[1], (category[2] if category[2] else "📦")
         text = f"{cat_emoji} {html.escape(str(cat_name))}\n\n👈 لطفا محصول مورد نظر خود را انتخاب کنید."
-        keyboard = get_products_inline_keyboard(category_id)
+        keyboard = await asyncio.to_thread(get_products_inline_keyboard,category_id)
         if query.message.photo:
             await query.message.reply_text(text, reply_markup=keyboard, parse_mode="HTML")
             await discard_product_message(query.message)
@@ -4653,7 +4653,8 @@ async def handle_all_inline_callbacks(update: Update, context: ContextTypes.DEFA
         products = get_category_products(category_id)
         if not products:
             logger.warning("User category selected but no active products found: category_id=%s", category_id)
-        await query.edit_message_text(f"{cat_emoji} {html.escape(customer_text(cat_name))}\n\n👈 لطفا محصول مورد نظر خود را انتخاب کنید.", reply_markup=get_products_inline_keyboard(category_id), parse_mode="HTML")
+        keyboard=await asyncio.to_thread(get_products_inline_keyboard,category_id)
+        await query.edit_message_text(f"{cat_emoji} {html.escape(customer_text(cat_name))}\n\n👈 لطفا محصول مورد نظر خود را انتخاب کنید.", reply_markup=keyboard, parse_mode="HTML")
         return
 
     if data.startswith("prod_"):

@@ -68,3 +68,19 @@ class BotNavigationTests(SimpleTestCase):
         self.assertEqual(service_label('ویندوز (Windows 11 Pro)'),'🪟 ویندوز')
         self.assertEqual(service_label('چت جی‌پی‌تی (ChatGPT)'),'🧠 چت جی‌پی‌تی')
         self.assertIn('&lt;سرویس&gt;',menu_heading('<سرویس>'))
+
+    def test_price_keyboard_is_not_called_on_bot_event_loop(self):
+        import ast
+        from pathlib import Path
+        from django.conf import settings
+        tree=ast.parse((Path(settings.BASE_DIR)/'telegram/dawnpanel.py').read_text())
+        handler=next(n for n in tree.body if isinstance(n,ast.AsyncFunctionDef)
+                     and n.name=='handle_all_inline_callbacks')
+        direct=[n for n in ast.walk(handler) if isinstance(n,ast.Call)
+                and isinstance(n.func,ast.Name) and n.func.id=='get_products_inline_keyboard']
+        self.assertEqual(direct,[])
+        threaded=[n for n in ast.walk(handler) if isinstance(n,ast.Call)
+                  and isinstance(n.func,ast.Attribute) and n.func.attr=='to_thread'
+                  and n.args and isinstance(n.args[0],ast.Name)
+                  and n.args[0].id=='get_products_inline_keyboard']
+        self.assertEqual(len(threaded),3)
