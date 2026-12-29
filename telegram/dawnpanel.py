@@ -15,6 +15,7 @@ import integration
 from portal.customer_copy import customer_text
 from portal.bot_navigation import GROUPS,category_group,grouped_categories,product_family,plan_label,plan_tier,tier_plan_label,service_label,menu_heading
 from portal.bot_product_card import product_card
+from portal.destination_copy import destination_prompt,GENERIC_PROMPTS
 from portal.telegram_review_handler import REPORT_CALLBACK,report_callback
 import re
 import json
@@ -1730,13 +1731,15 @@ def get_product_input_config(product):
         try:
             cursor = connection.cursor(dictionary=True)
             cursor.execute(
-                "SELECT need_link, target_type, target_prompt FROM products WHERE id=%s LIMIT 1",
+                "SELECT need_link, target_type, target_prompt, name, platform FROM products WHERE id=%s LIMIT 1",
                 (int(product_id),)
             )
             row = cursor.fetchone() or {}
             need_link = int(row.get('need_link') or 0)
             target_type = str(row.get('target_type') or ('channel_group' if need_link else 'none'))
             target_prompt = str(row.get('target_prompt') or '')
+            if need_link and target_prompt in GENERIC_PROMPTS:
+                target_prompt=destination_prompt(row.get('name',''),row.get('platform','')) or target_prompt
         except Error as e:
             logger.warning("failed reading product input config product=%s: %s", product_id, e)
         finally:

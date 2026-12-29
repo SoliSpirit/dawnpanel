@@ -50,11 +50,12 @@ class DraftEdits(forms.Form):
 
 def create_draft(row,category,*,observed_at=None):
     """Shared by the CLI importer and report approvals. Caller owns the transaction."""
+    from .destination_copy import destination_prompt
     p=Product.objects.create(
         category=category,name=row['name'][:500],price=row['price'],price_per=row['price_per'],
         min_order=row['min_order'],max_order=row['max_order'],platform=row['platform'],description=row['description'],
         need_link=True,target_type='channel_group' if row['source']=='denapanel' else 'custom',
-        target_prompt='اطلاعات لازم برای تحویل را مطابق توضیحات محصول وارد کنید؛ رمز و کد ورود ارسال نکنید.',
+        target_prompt=destination_prompt(row['name'],row['platform']) or 'اطلاعات لازم برای تحویل را مطابق توضیحات محصول وارد کنید؛ رمز و کد ورود ارسال نکنید.',
         is_active=False,show_on_website=False,show_on_telegram=False)
     link=SourceProduct.objects.create(source=row['source'],external_id=row['external_id'],product_id=p.pk,
         source_url=row['url'] if len(row['url'])<=1000 else '',item_url=row['item_url'],last_price=row['price'],
